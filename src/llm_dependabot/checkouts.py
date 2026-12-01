@@ -3,6 +3,7 @@
 import datetime as dt
 import shutil
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from llm_dependabot.github import FINISHED_PR_STATES, pr_state
@@ -11,8 +12,6 @@ from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Checkout, save_state
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from llm_dependabot.config import Config, Prompt
     from llm_dependabot.github import Repo
     from llm_dependabot.state import State
@@ -170,16 +169,49 @@ def find_work(checkout: Checkout) -> bool:
     return bool(revisions and sh(*git, *unpushed))
 
 
+def in_use(worktree: Path) -> bool:
+    """Whether any process runs inside the worktree, or that cannot be told.
+
+    An agent outlives a runner that is killed, and keeps working in its
+    worktree, which may look clean until it next writes a file.
+    """
+    try:
+        listing = sh("lsof", "-a", "-d", "cwd", "-Fn")
+    except FileNotFoundError:
+        return True
+    except subprocess.CalledProcessError as exc:
+        # lsof also exits 1 when it cannot read some other user's processes.
+        listing = exc.stdout or ""
+        if not listing:
+            return True
+    root = worktree.resolve()
+    cwds = (Path(line[1:]) for line in listing.splitlines() if line.startswith("n"))
+    return any(cwd == root or root in cwd.parents for cwd in cwds)
+
+
 def holds_work(checkout: Checkout) -> bool:
     """Whether a recovery checkout may hold work, so cleanup must keep it.
 
     An agent that fails before changing anything, such as one refused by a
     usage quota, leaves a checkout with nothing to recover. A pushed branch
     counts as work: its pull request may exist, so the checkout stays listed.
-    A checkout git cannot inspect is kept, too.
+    A checkout that a process still runs in, or that git cannot inspect, is
+    kept, too.
     """
-    if not checkout.clone.exists():
+    worktree, clone = checkout.worktree.exists(), checkout.clone.exists()
+    if not (worktree or clone):
         return False
+    # The worktree lives outside its clone, so it may outlive it.
+    reason = (
+        "its clone is gone"
+        if not clone
+        else "a process may still be using it"
+        if worktree and in_use(checkout.worktree)
+        else None
+    )
+    if reason:
+        log(f"{checkout.worktree}: {reason}, so keeping it")
+        return True
     try:
         return find_work(checkout)
     except subprocess.CalledProcessError as exc:

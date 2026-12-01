@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from tests.conftest import FakeCommands, Spy
 
 
+pytestmark: pytest.MarkDecorator = pytest.mark.usefixtures("no_processes")
+
+
 def git(*args: str | Path) -> str:
     """Run git with a fixed identity and return its output."""
     return subprocess.run(
@@ -37,6 +40,17 @@ def git(*args: str | Path) -> str:
         capture_output=True,
         text=True,
     ).stdout.strip()
+
+
+@pytest.fixture
+def no_processes(commands: FakeCommands) -> FakeCommands:
+    """Fake lsof, reporting no process inside any worktree, unless a test says.
+
+    Every test here uses it, through pytestmark, so none depends on the
+    processes of the machine running the tests.
+    """
+    commands.on("lsof", stdout="p1\nfcwd\nn/\n")
+    return commands
 
 
 @pytest.fixture
@@ -570,7 +584,7 @@ def test_stale_checkout_without_a_remote(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("arrange", "commands"),
+    ("arrange", "count"),
     [
         pytest.param(switch_branch, 2, id="branch"),
         pytest.param(fall_behind, 4, id="behind"),
@@ -580,7 +594,7 @@ def test_stale_checkout_commands(
     clone: Path,
     spy: Callable[[Any, str], Spy],
     arrange: Callable[[Path], None],
-    commands: int,
+    count: int,
 ) -> None:
     """The checks read git's output whatever its exit code; the branch check stops."""
     arrange(clone)
@@ -598,7 +612,7 @@ def test_stale_checkout_commands(
             ((*git_in, "branch", "--show-current"), {"check": False}),
             ((*git_in, "fetch", "--quiet", "origin", "main"), {"check": False}),
             ((*git_in, "rev-list", "--count", "HEAD..origin/main"), {"check": False}),
-        ][:commands]
+        ][:count]
     )
 
 
@@ -793,7 +807,7 @@ def test_cleanup_removes_recovery_checkouts_that_hold_no_work(
 
 
 def test_a_recovery_checkout_of_a_deleted_clone_is_forgotten(tmp_path: Path) -> None:
-    """A recovery entry whose clone the user deleted holds no work."""
+    """A recovery entry whose clone and worktree are both gone holds no work."""
     gone = tmp_path / "gone"
     checkout = Checkout(
         repo="octo/project",
@@ -828,6 +842,7 @@ def test_holds_work_commands(
     head = f"refs/heads/{checkout.branch}"
     check: dict[str, bool] = {}
     assert sh.calls == [
+        (("lsof", "-a", "-d", "cwd", "-Fn"), check),
         ((*git_in, *checkouts.STATUS), check),
         ((*git_in, "branch", "--show-current"), check),
         ((*git_in, "stash", "list", "--format=%gs"), check),
@@ -978,3 +993,124 @@ def test_a_clone_git_cannot_inspect_is_not_disposable(clone: Path) -> None:
     assert not disposable
     assert reason.startswith("cannot be inspected: ")
     assert "index" in reason
+
+
+def test_a_worktree_that_outlives_its_clone_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A worktree outside a deleted clone may still hold files, so it stays listed."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    (checkout.worktree / "notes.txt").write_text("unfinished\n")
+    shutil.rmtree(clone)
+    capsys.readouterr()
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+    assert (checkout.worktree / "notes.txt").exists()
+    assert f"{checkout.worktree}: its clone is gone, so keeping it" in (
+        capsys.readouterr().out
+    )
+
+
+def cwd_listing(*cwds: Path | str) -> str:
+    """Lines lsof -Fn prints for processes with these working directories."""
+    return "".join(f"p{pid}\nfcwd\nn{cwd}\n" for pid, cwd in enumerate(cwds, 1))
+
+
+@pytest.mark.parametrize(
+    ("where", "used"),
+    [
+        pytest.param(".", True, id="at the root"),
+        pytest.param("src/deep", True, id="below the root"),
+        pytest.param("../other", False, id="elsewhere"),
+        pytest.param("../wt-sibling", False, id="a sibling sharing its prefix"),
+    ],
+)
+def test_in_use_finds_processes_inside_the_worktree(
+    tmp_path: Path,
+    no_processes: FakeCommands,
+    where: str,
+    *,
+    used: bool,
+) -> None:
+    """Only a working directory at or below the worktree counts."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    no_processes.rules.clear()
+    no_processes.on("lsof", stdout=cwd_listing("/", (worktree / where).resolve()))
+    assert checkouts.in_use(worktree) is used
+    assert no_processes.calls("lsof") == [["-a", "-d", "cwd", "-Fn"]]
+
+
+@pytest.mark.parametrize(
+    ("stdout", "code", "used"),
+    [
+        pytest.param("", 1, True, id="lsof fails with no output"),
+        pytest.param(cwd_listing("/"), 1, False, id="partial output"),
+        pytest.param("WORKTREE", 1, True, id="partial output naming it"),
+    ],
+)
+def test_in_use_when_lsof_fails(
+    tmp_path: Path,
+    no_processes: FakeCommands,
+    stdout: str,
+    code: int,
+    *,
+    used: bool,
+) -> None:
+    """A failing lsof means in use, unless what it printed rules the worktree out.
+
+    lsof exits 1 when it cannot read some processes, such as other users'.
+    """
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    no_processes.rules.clear()
+    no_processes.on(
+        "lsof",
+        stdout=stdout.replace("WORKTREE", cwd_listing(worktree.resolve())),
+        code=code,
+    )
+    assert checkouts.in_use(worktree) is used
+
+
+def test_in_use_without_lsof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without lsof, nothing can be ruled out, so the worktree counts as in use."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert checkouts.in_use(tmp_path)
+
+
+def test_a_recovery_checkout_a_process_still_uses_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    no_processes: FakeCommands,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An agent left running by a killed runner keeps its clean worktree."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    no_processes.rules.clear()
+    no_processes.on("lsof", stdout=cwd_listing(checkout.worktree.resolve()))
+    capsys.readouterr()
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+    assert checkout.worktree.exists()
+    assert f"{checkout.worktree}: a process may still be using it, so keeping it" in (
+        capsys.readouterr().out
+    )

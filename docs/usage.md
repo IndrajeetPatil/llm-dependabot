@@ -106,8 +106,9 @@ it changed anything. It keeps any checkout with uncommitted or untracked
 changes, stashes made on its branches, unpushed commits (including on a
 detached HEAD or a branch the agent switched to), or a branch pushed to
 `origin`, and retains its managed clone, even if you remove the worktree. A
-checkout or clone that Git cannot inspect, such as one with a corrupt index, is
-kept too.
+checkout that a process still runs in, such as an agent that outlived a killed
+run, or whose worktree outlived its clone, is kept too, as is a checkout or
+clone that Git cannot inspect, such as one with a corrupt index.
 
 1. Inspect the transcript and worktree, and check GitHub for a pull request.
    Push or copy any useful work before removing anything.
