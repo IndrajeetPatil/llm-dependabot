@@ -100,8 +100,15 @@ whole run. Each agent's own output goes to its transcript,
 If the agent fails without a known pull request, or its final pull request
 lookup fails, the worktree and its branches are kept. Interrupted runs are
 also recorded before the agent starts. `make status` lists these recovery
-checkouts and their transcript paths. They are never removed by automatic
-cleanup, and their managed clones are retained, even if you remove the worktree.
+checkouts and their transcript paths. Cleanup removes a recovery checkout
+that holds no work, such as one from an agent refused by a usage quota before
+it changed anything. It keeps any checkout with uncommitted or untracked
+changes, stashes made on its branches, unpushed commits (including on a
+detached HEAD or a branch the agent switched to), or a branch pushed to
+`origin`, and retains its managed clone, even if you remove the worktree. A
+checkout that a process still runs in, such as an agent that outlived a killed
+run, or whose worktree outlived its clone, is kept too, as is a checkout or
+clone that Git cannot inspect, such as one with a corrupt index.
 
 1. Inspect the transcript and worktree, and check GitHub for a pull request.
    Push or copy any useful work before removing anything.

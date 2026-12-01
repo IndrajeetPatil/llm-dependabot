@@ -6,6 +6,12 @@ All notable changes to llm-dependabot are recorded here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Remove recovery checkouts that hold no work during cleanup, so agents that
+  fail before changing anything, such as on an exhausted usage quota, no
+  longer leave worktrees and branches behind.
+
 ## [1.0.0] - 2026-11-26
 
 The first stable release.

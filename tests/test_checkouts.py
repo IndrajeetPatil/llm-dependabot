@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import pytest
 
@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from tests.conftest import FakeCommands, Spy
 
 
+pytestmark: pytest.MarkDecorator = pytest.mark.usefixtures("no_processes")
+
+
 def git(*args: str | Path) -> str:
     """Run git with a fixed identity and return its output."""
     return subprocess.run(
@@ -37,6 +40,17 @@ def git(*args: str | Path) -> str:
         capture_output=True,
         text=True,
     ).stdout.strip()
+
+
+@pytest.fixture
+def no_processes(commands: FakeCommands) -> FakeCommands:
+    """Fake lsof, reporting no process inside any worktree, unless a test says.
+
+    Every test here uses it, through pytestmark, so none depends on the
+    processes of the machine running the tests.
+    """
+    commands.on("lsof", stdout="p1\nfcwd\nn/\n")
+    return commands
 
 
 @pytest.fixture
@@ -247,6 +261,18 @@ def commit_locally(clone: Path) -> None:
     git("-C", clone, "commit", "--quiet", "-am", "local")
 
 
+def stash_a_change(clone: Path) -> None:
+    """Stash an uncommitted change, leaving the working tree clean."""
+    edit_a_file(clone)
+    git("-C", clone, "stash", "--quiet")
+
+
+def hide_untracked_files(clone: Path) -> None:
+    """Add an untracked file that the clone's config hides from git status."""
+    git("-C", clone, "config", "status.showUntrackedFiles", "no")
+    (clone / "new.txt").write_text("untracked\n")
+
+
 def add_a_worktree(clone: Path) -> None:
     """Add a worktree of the clone's own."""
     git("-C", clone, "worktree", "add", "--quiet", "--detach", clone.parent / "wt")
@@ -257,6 +283,12 @@ def add_a_worktree(clone: Path) -> None:
     [
         pytest.param(leave_clean, (True, ""), id="clean"),
         pytest.param(edit_a_file, (False, "has uncommitted changes"), id="edited"),
+        pytest.param(
+            hide_untracked_files,
+            (False, "has uncommitted changes"),
+            id="hidden untracked file",
+        ),
+        pytest.param(stash_a_change, (False, "has stashed changes"), id="stash"),
         pytest.param(
             commit_locally,
             (False, "has local commits that are not on the remote"),
@@ -279,12 +311,13 @@ def test_clone_is_disposable_commands(
     clone: Path,
     spy: Callable[[Any, str], Spy],
 ) -> None:
-    """Each check reads git's output, whatever its exit code."""
+    """Each check runs git in the clone and fails on a git error."""
     sh = spy(checkouts, "sh")
     assert clone_is_disposable(clone) == (True, "")
-    check = {"check": False}
+    check: dict[str, bool] = {}
     assert sh.calls == [
-        (("git", "-C", clone, "status", "--porcelain"), check),
+        (("git", "-C", clone, *checkouts.STATUS), check),
+        (("git", "-C", clone, "stash", "list"), check),
         (("git", "-C", clone, "worktree", "list", "--porcelain"), check),
         (
             (
@@ -551,7 +584,7 @@ def test_stale_checkout_without_a_remote(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("arrange", "commands"),
+    ("arrange", "count"),
     [
         pytest.param(switch_branch, 2, id="branch"),
         pytest.param(fall_behind, 4, id="behind"),
@@ -561,7 +594,7 @@ def test_stale_checkout_commands(
     clone: Path,
     spy: Callable[[Any, str], Spy],
     arrange: Callable[[Path], None],
-    commands: int,
+    count: int,
 ) -> None:
     """The checks read git's output whatever its exit code; the branch check stops."""
     arrange(clone)
@@ -579,7 +612,7 @@ def test_stale_checkout_commands(
             ((*git_in, "branch", "--show-current"), {"check": False}),
             ((*git_in, "fetch", "--quiet", "origin", "main"), {"check": False}),
             ((*git_in, "rev-list", "--count", "HEAD..origin/main"), {"check": False}),
-        ][:commands]
+        ][:count]
     )
 
 
@@ -639,3 +672,445 @@ def test_a_failed_final_lookup_preserves_agent_work_and_its_managed_clone(
     cleanup_finished(saved)
     assert clone.exists()
     assert load_state().recovery == [checkout]
+
+
+def change_nothing(_worktree: Path, _clone: Path) -> None:
+    """Fail before touching the checkout, as an agent refused by a quota does."""
+
+
+def leave_a_change(worktree: Path, _clone: Path) -> None:
+    """Leave an uncommitted change in the worktree."""
+    (worktree / "notes.txt").write_text("unfinished\n")
+
+
+def commit_on_an_own_branch(worktree: Path, _clone: Path) -> None:
+    """Commit on a branch of the agent's own, without pushing."""
+    git("-C", worktree, "switch", "--quiet", "-c", "agent/own-branch")
+    git("-C", worktree, "commit", "--quiet", "--allow-empty", "-m", "agent work")
+
+
+def commit_on_a_detached_head(worktree: Path, _clone: Path) -> None:
+    """Commit on a detached HEAD, which no branch records."""
+    git("-C", worktree, "switch", "--quiet", "--detach")
+    git("-C", worktree, "commit", "--quiet", "--allow-empty", "-m", "agent work")
+
+
+def leave_a_hidden_untracked_file(worktree: Path, _clone: Path) -> None:
+    """Leave a new file that the configuration hides from git status."""
+    git("-C", worktree, "config", "status.showUntrackedFiles", "no")
+    (worktree / "new.txt").write_text("unfinished\n")
+
+
+def stash_the_work(worktree: Path, _clone: Path) -> None:
+    """Stash an edit, leaving the worktree clean and the branch unchanged."""
+    (worktree / "README.md").write_text("unfinished\n")
+    git("-C", worktree, "stash", "--quiet")
+
+
+def stash_on_a_detached_head(worktree: Path, _clone: Path) -> None:
+    """Stash an edit made on a detached HEAD."""
+    git("-C", worktree, "switch", "--quiet", "--detach")
+    stash_the_work(worktree, _clone)
+
+
+def stash_in_the_clone_elsewhere(_worktree: Path, clone: Path) -> None:
+    """Stash unrelated work on another branch of the clone the run shares."""
+    git("-C", clone, "switch", "--quiet", "-c", "my-work")
+    (clone / "README.md").write_text("mine\n")
+    git("-C", clone, "stash", "--quiet")
+
+
+def push_the_branch(worktree: Path, _clone: Path) -> None:
+    """Push the run's branch unchanged, as an agent opening a pull request might."""
+    git("-C", worktree, "push", "--quiet", "origin", "HEAD")
+
+
+def remove_worktree_and_branch(worktree: Path, clone: Path) -> None:
+    """Leave nothing behind, as a user tidying up by hand would."""
+    branch = git("-C", worktree, "branch", "--show-current")
+    git("-C", clone, "worktree", "remove", worktree)
+    git("-C", clone, "branch", "-D", branch)
+
+
+class RecoveryCase(NamedTuple):
+    """What a failed agent left in its checkout, and whether cleanup keeps it."""
+
+    act: Callable[[Path, Path], None]
+    kept: bool
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(RecoveryCase(change_nothing, kept=False), id="untouched"),
+        pytest.param(
+            RecoveryCase(remove_worktree_and_branch, kept=False),
+            id="already removed",
+        ),
+        pytest.param(
+            RecoveryCase(stash_in_the_clone_elsewhere, kept=False),
+            id="another branch's stash",
+        ),
+        pytest.param(RecoveryCase(leave_a_change, kept=True), id="uncommitted change"),
+        pytest.param(
+            RecoveryCase(leave_a_hidden_untracked_file, kept=True),
+            id="hidden untracked file",
+        ),
+        pytest.param(RecoveryCase(stash_the_work, kept=True), id="stash"),
+        pytest.param(
+            RecoveryCase(stash_on_a_detached_head, kept=True),
+            id="detached stash",
+        ),
+        pytest.param(
+            RecoveryCase(commit_on_an_own_branch, kept=True),
+            id="unpushed commit",
+        ),
+        pytest.param(
+            RecoveryCase(commit_on_a_detached_head, kept=True),
+            id="detached commit",
+        ),
+        pytest.param(RecoveryCase(push_the_branch, kept=True), id="pushed branch"),
+    ],
+)
+def test_cleanup_removes_recovery_checkouts_that_hold_no_work(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+    case: RecoveryCase,
+) -> None:
+    """Failed runs that changed nothing are removed; any work is kept for recovery."""
+    state = State()
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        state,
+        clone.parent / "l",
+    )
+    case.act(checkout.worktree, clone)
+    checkout.final_branch = (
+        git("-C", checkout.worktree, "branch", "--show-current")
+        if checkout.worktree.exists()
+        else None
+    )
+    state.recovery = [checkout]
+    capsys.readouterr()
+
+    cleanup_finished(state)
+
+    assert load_state().recovery == ([checkout] if case.kept else [])
+    assert checkout.worktree.exists() is case.kept
+    assert (checkout.branch in git("-C", clone, "branch", "--list")) is case.kept
+    removal = f"{checkout.worktree}: recovery checkout holds no work; removing it"
+    assert (removal in capsys.readouterr().out) is not case.kept
+
+
+def test_a_recovery_checkout_of_a_deleted_clone_is_forgotten(tmp_path: Path) -> None:
+    """A recovery entry whose clone and worktree are both gone holds no work."""
+    gone = tmp_path / "gone"
+    checkout = Checkout(
+        repo="octo/project",
+        clone=gone,
+        worktree=gone / "wt",
+        branch="b",
+        log=tmp_path / "l",
+        started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+    )
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == []
+
+
+@pytest.mark.usefixtures("clone")
+def test_holds_work_commands(
+    config: Config,
+    make_repo: Callable[..., Repo],
+    spy: Callable[[Any, str], Spy],
+    tmp_path: Path,
+) -> None:
+    """Each check runs git in the worktree and fails on a git error."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        tmp_path / "l",
+    )
+    sh = spy(checkouts, "sh")
+    assert not checkouts.holds_work(checkout)
+    git_in = ("git", "-C", checkout.worktree)
+    head = f"refs/heads/{checkout.branch}"
+    check: dict[str, bool] = {}
+    assert sh.calls == [
+        (("lsof", "-a", "-d", "cwd", "-Fn"), check),
+        ((*git_in, *checkouts.STATUS), check),
+        ((*git_in, "branch", "--show-current"), check),
+        ((*git_in, "stash", "list", "--format=%gs"), check),
+        ((*git_in, "for-each-ref", f"refs/remotes/origin/{checkout.branch}"), check),
+        ((*git_in, "for-each-ref", "--format=%(refname)", head), check),
+        ((*git_in, "log", "--oneline", "HEAD", head, "--not", "--remotes"), check),
+    ]
+
+
+def test_an_interrupted_agents_unrecorded_branch_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+) -> None:
+    """Work on a branch the agent switched to is kept, though none was recorded."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    commit_on_an_own_branch(checkout.worktree, clone)
+    assert checkout.final_branch is None
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+
+
+def test_a_worktree_on_a_pushed_unrecorded_branch_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+) -> None:
+    """A pushed branch the agent switched to may have a pull request, so it stays."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    git("-C", checkout.worktree, "switch", "--quiet", "-c", "agent/own-branch")
+    git("-C", checkout.worktree, "push", "--quiet", "origin", "HEAD")
+    git("-C", clone, "fetch", "--quiet", "origin")
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+
+
+def test_a_missing_worktree_checks_only_the_recorded_branches(
+    clone: Path,
+    tmp_path: Path,
+    spy: Callable[[Any, str], Spy],
+) -> None:
+    """Without a worktree, the clone's own HEAD is never mistaken for the run's."""
+    git("-C", clone, "commit", "--quiet", "--allow-empty", "-m", "clone's own work")
+    checkout = Checkout(
+        repo="octo/project",
+        clone=clone,
+        worktree=tmp_path / "gone",
+        branch="never-created",
+        log=tmp_path / "l",
+        started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+    )
+    sh = spy(checkouts, "sh")
+    assert not checkouts.holds_work(checkout)
+    refs = ("git", "-C", clone, "for-each-ref")
+    check: dict[str, bool] = {}
+    assert sh.calls == [
+        (("git", "-C", clone, "stash", "list", "--format=%gs"), check),
+        ((*refs, "refs/remotes/origin/never-created"), check),
+        ((*refs, "--format=%(refname)", "refs/heads/never-created"), check),
+    ]
+
+
+def test_a_kept_recovery_checkout_does_not_stop_the_rest_being_removed(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+) -> None:
+    """Checkouts after one holding work are still checked and removed."""
+    prompts = [config.prompt("update-deps"), config.prompt("simplify-codebase")]
+    with_work, empty = (
+        prepare_checkout(make_repo(), prompt, config, State(), clone.parent / "l")
+        for prompt in prompts
+    )
+    leave_a_change(with_work.worktree, clone)
+    cleanup_finished(State(recovery=[with_work, empty]))
+    assert load_state().recovery == [with_work]
+    assert not empty.worktree.exists()
+
+
+@pytest.mark.parametrize(
+    ("subject", "stashed"),
+    [
+        pytest.param("WIP on run: 1234567 initial", True, id="automatic message"),
+        pytest.param("On run: my message", True, id="custom message"),
+        pytest.param("WIP on (no branch): 1234567 initial", True, id="detached"),
+        pytest.param("WIP on runner: 1234567 initial", False, id="prefix of a name"),
+        pytest.param("WIP on main: 1234567 initial", False, id="another branch"),
+        pytest.param("", False, id="no stashes"),
+    ],
+)
+def test_stashed_on(subject: str, *, stashed: bool) -> None:
+    """Stashes count only when made on one of the given branches."""
+    assert checkouts.stashed_on(["run", "(no branch)"], subject) is stashed
+
+
+def corrupt_the_index(git_dir: Path) -> None:
+    """Truncate the index, so git status fails with no output."""
+    (git_dir / "index").write_bytes(b"DIRC")
+
+
+def test_a_recovery_checkout_git_cannot_inspect_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A corrupt index hides the worktree's edits, so the checkout is kept."""
+    state = State(managed_clones=[clone])
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        state,
+        clone.parent / "l",
+    )
+    (checkout.worktree / "README.md").write_text("unfinished\n")
+    git_dir = Path(git("-C", checkout.worktree, "rev-parse", "--absolute-git-dir"))
+    corrupt_the_index(git_dir)
+    state.recovery = [checkout]
+    capsys.readouterr()
+
+    cleanup_finished(state)
+
+    assert load_state().recovery == [checkout]
+    assert (checkout.worktree / "README.md").read_text() == "unfinished\n"
+    assert load_state().managed_clones == [clone]
+    out = capsys.readouterr().out
+    assert f"{checkout.worktree}: cannot inspect it, so keeping it: " in out
+    assert "index" in out
+
+
+def test_a_clone_git_cannot_inspect_is_not_disposable(clone: Path) -> None:
+    """A clone whose index is corrupt may hold work, so it is not deleted."""
+    corrupt_the_index(clone / ".git")
+    disposable, reason = clone_is_disposable(clone)
+    assert not disposable
+    assert reason.startswith("cannot be inspected: ")
+    assert "index" in reason
+
+
+def test_a_worktree_that_outlives_its_clone_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A worktree outside a deleted clone may still hold files, so it stays listed."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    (checkout.worktree / "notes.txt").write_text("unfinished\n")
+    shutil.rmtree(clone)
+    capsys.readouterr()
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+    assert (checkout.worktree / "notes.txt").exists()
+    assert f"{checkout.worktree}: its clone is gone, so keeping it" in (
+        capsys.readouterr().out
+    )
+
+
+def cwd_listing(*cwds: Path | str) -> str:
+    """Lines lsof -Fn prints for processes with these working directories."""
+    return "".join(f"p{pid}\nfcwd\nn{cwd}\n" for pid, cwd in enumerate(cwds, 1))
+
+
+@pytest.mark.parametrize(
+    ("where", "used"),
+    [
+        pytest.param(".", True, id="at the root"),
+        pytest.param("src/deep", True, id="below the root"),
+        pytest.param("../other", False, id="elsewhere"),
+        pytest.param("../wt-sibling", False, id="a sibling sharing its prefix"),
+    ],
+)
+def test_in_use_finds_processes_inside_the_worktree(
+    tmp_path: Path,
+    no_processes: FakeCommands,
+    where: str,
+    *,
+    used: bool,
+) -> None:
+    """Only a working directory at or below the worktree counts."""
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    no_processes.rules.clear()
+    no_processes.on("lsof", stdout=cwd_listing("/", (worktree / where).resolve()))
+    assert checkouts.in_use(worktree) is used
+    assert no_processes.calls("lsof") == [["-a", "-d", "cwd", "-Fn"]]
+
+
+@pytest.mark.parametrize(
+    ("stdout", "code", "used"),
+    [
+        pytest.param("", 1, True, id="lsof fails with no output"),
+        pytest.param(cwd_listing("/"), 1, False, id="partial output"),
+        pytest.param("WORKTREE", 1, True, id="partial output naming it"),
+    ],
+)
+def test_in_use_when_lsof_fails(
+    tmp_path: Path,
+    no_processes: FakeCommands,
+    stdout: str,
+    code: int,
+    *,
+    used: bool,
+) -> None:
+    """A failing lsof means in use, unless what it printed rules the worktree out.
+
+    lsof exits 1 when it cannot read some processes, such as other users'.
+    """
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    no_processes.rules.clear()
+    no_processes.on(
+        "lsof",
+        stdout=stdout.replace("WORKTREE", cwd_listing(worktree.resolve())),
+        code=code,
+    )
+    assert checkouts.in_use(worktree) is used
+
+
+def test_in_use_without_lsof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without lsof, nothing can be ruled out, so the worktree counts as in use."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert checkouts.in_use(tmp_path)
+
+
+def test_a_recovery_checkout_a_process_still_uses_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    no_processes: FakeCommands,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An agent left running by a killed runner keeps its clean worktree."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    no_processes.rules.clear()
+    no_processes.on("lsof", stdout=cwd_listing(checkout.worktree.resolve()))
+    capsys.readouterr()
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+    assert checkout.worktree.exists()
+    assert f"{checkout.worktree}: a process may still be using it, so keeping it" in (
+        capsys.readouterr().out
+    )

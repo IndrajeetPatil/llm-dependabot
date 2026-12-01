@@ -3,6 +3,7 @@
 import datetime as dt
 import shutil
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from llm_dependabot.github import FINISHED_PR_STATES, pr_state
@@ -11,8 +12,6 @@ from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Checkout, save_state
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from llm_dependabot.config import Config, Prompt
     from llm_dependabot.github import Repo
     from llm_dependabot.state import State
@@ -123,17 +122,140 @@ def remove_checkout(checkout: Checkout) -> None:
         sh("git", "-C", clone, "branch", "-D", branch, check=False)
 
 
+# Lists every untracked file, whatever status.showUntrackedFiles is set to.
+STATUS = ("status", "--porcelain", "--untracked-files=all")
+
+
+def stashed_on(branches: list[str], stashes: str) -> bool:
+    """Whether any stash, listed by reflog subject, was made on one of the branches.
+
+    Git names the branch in each subject, as `WIP on <branch>: ...` or
+    `On <branch>: ...`, and uses `(no branch)` for a detached HEAD.
+    """
+    prefixes = tuple(
+        f"{kind}{branch}:" for kind in ("WIP on ", "On ") for branch in branches
+    )
+    return any(line.startswith(prefixes) for line in stashes.splitlines())
+
+
+def find_work(checkout: Checkout) -> bool:
+    """Whether a checkout has changes, stashes, unpushed commits, or a pushed branch.
+
+    Every git command must succeed: a failure, such as a corrupt index, says
+    nothing about the work inside, so it raises rather than reading as empty.
+    """
+    git = ("git", "-C", checkout.clone)
+    branches = {checkout.branch, checkout.final_branch or checkout.branch}
+    revisions = []
+    if checkout.worktree.exists():
+        git = ("git", "-C", checkout.worktree)
+        if sh(*git, *STATUS):
+            return True
+        # The agent may have committed on a detached HEAD, or on a branch it
+        # switched to before an interruption could record it as final_branch.
+        if current := sh(*git, "branch", "--show-current"):
+            branches.add(current)
+        revisions.append("HEAD")
+    names = sorted(branches)
+    # Stashes are shared by all of a clone's worktrees; keep only the run's.
+    if stashed_on([*names, "(no branch)"], sh(*git, "stash", "list", "--format=%gs")):
+        return True
+    if sh(*git, "for-each-ref", *(f"refs/remotes/origin/{b}" for b in names)):
+        return True
+    heads = ("for-each-ref", "--format=%(refname)", *(f"refs/heads/{b}" for b in names))
+    revisions += sh(*git, *heads).split()
+    unpushed = ("log", "--oneline", *revisions, "--not", "--remotes")
+    # Without revisions, git log would fall back to the clone's own HEAD.
+    return bool(revisions and sh(*git, *unpushed))
+
+
+def in_use(worktree: Path) -> bool:
+    """Whether any process runs inside the worktree, or that cannot be told.
+
+    An agent outlives a runner that is killed, and keeps working in its
+    worktree, which may look clean until it next writes a file.
+    """
+    try:
+        listing = sh("lsof", "-a", "-d", "cwd", "-Fn")
+    except FileNotFoundError:
+        return True
+    except subprocess.CalledProcessError as exc:
+        # lsof also exits 1 when it cannot read some other user's processes.
+        listing = exc.stdout or ""
+        if not listing:
+            return True
+    root = worktree.resolve()
+    cwds = (Path(line[1:]) for line in listing.splitlines() if line.startswith("n"))
+    return any(cwd == root or root in cwd.parents for cwd in cwds)
+
+
+def holds_work(checkout: Checkout) -> bool:
+    """Whether a recovery checkout may hold work, so cleanup must keep it.
+
+    An agent that fails before changing anything, such as one refused by a
+    usage quota, leaves a checkout with nothing to recover. A pushed branch
+    counts as work: its pull request may exist, so the checkout stays listed.
+    A checkout that a process still runs in, or that git cannot inspect, is
+    kept, too.
+    """
+    worktree, clone = checkout.worktree.exists(), checkout.clone.exists()
+    if not (worktree or clone):
+        return False
+    # The worktree lives outside its clone, so it may outlive it.
+    reason = (
+        "its clone is gone"
+        if not clone
+        else "a process may still be using it"
+        if worktree and in_use(checkout.worktree)
+        else None
+    )
+    if reason:
+        log(f"{checkout.worktree}: {reason}, so keeping it")
+        return True
+    try:
+        return find_work(checkout)
+    except subprocess.CalledProcessError as exc:
+        log(f"{checkout.worktree}: cannot inspect it, so keeping it: {exc.stderr}")
+        return True
+
+
+def release_empty_recovery(state: State) -> None:
+    """Remove recovery checkouts that hold no work, so they do not pile up."""
+    kept = []
+    for checkout in state.recovery:
+        if holds_work(checkout):
+            kept.append(checkout)
+            continue
+        log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
+        remove_checkout(checkout)
+    state.recovery = kept
+    save_state(state)
+
+
+def find_clone_work(clone: Path) -> str:
+    """What local work a clone holds, if any; git failures raise."""
+    git = ("git", "-C", clone)
+    if sh(*git, *STATUS):
+        return "has uncommitted changes"
+    if sh(*git, "stash", "list"):
+        return "has stashed changes"
+    if sh(*git, "worktree", "list", "--porcelain").count("worktree ") > 1:
+        return "has other worktrees"
+    if sh(*git, "log", "--branches", "--not", "--remotes", "--oneline"):
+        return "has local commits that are not on the remote"
+    return ""
+
+
 def clone_is_disposable(clone: Path) -> tuple[bool, str]:
-    """Whether a clone holds no local work; if not, a reason saying why."""
-    if sh("git", "-C", clone, "status", "--porcelain", check=False):
-        return False, "has uncommitted changes"
-    worktrees = sh("git", "-C", clone, "worktree", "list", "--porcelain", check=False)
-    if worktrees.count("worktree ") > 1:
-        return False, "has other worktrees"
-    if sh("git", "-C", clone, "log", "--branches", "--not", "--remotes", "--oneline",
-          check=False):  # fmt: skip
-        return False, "has local commits that are not on the remote"
-    return True, ""
+    """Whether a clone holds no local work; if not, a reason saying why.
+
+    A clone git cannot inspect, such as one with a corrupt index, is kept.
+    """
+    try:
+        reason = find_clone_work(clone)
+    except subprocess.CalledProcessError as exc:
+        return False, f"cannot be inspected: {exc.stderr}"
+    return not reason, reason
 
 
 def delete_unused_managed_clones(state: State) -> None:
@@ -158,7 +280,11 @@ def delete_unused_managed_clones(state: State) -> None:
 
 
 def cleanup_finished(state: State) -> None:
-    """Remove checkouts whose pull requests finished, then unused clones."""
+    """Remove finished and empty checkouts, then unused clones.
+
+    Finished checkouts are those whose pull requests were merged or closed;
+    empty ones are recovery checkouts that hold no work.
+    """
     remaining = []
     for entry in state.pending:
         pr_ref = f"{entry.repo}#{entry.pr_number}"
@@ -175,4 +301,5 @@ def cleanup_finished(state: State) -> None:
             remaining.append(entry)
     state.pending = remaining
     save_state(state)
+    release_empty_recovery(state)
     delete_unused_managed_clones(state)
