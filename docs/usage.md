@@ -103,8 +103,9 @@ also recorded before the agent starts. `make status` lists these recovery
 checkouts and their transcript paths. Cleanup removes a recovery checkout
 that holds no work, such as one from an agent refused by a usage quota before
 it changed anything. It keeps any checkout with uncommitted changes, unpushed
-commits, or a branch pushed to `origin`, and retains its managed clone, even
-if you remove the worktree.
+commits (including on a detached HEAD or a branch the agent switched to), or a
+branch pushed to `origin`, and retains its managed clone, even if you remove
+the worktree.
 
 1. Inspect the transcript and worktree, and check GitHub for a pull request.
    Push or copy any useful work before removing anything.

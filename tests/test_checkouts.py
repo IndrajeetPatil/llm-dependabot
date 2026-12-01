@@ -656,6 +656,12 @@ def commit_on_an_own_branch(worktree: Path, _clone: Path) -> None:
     git("-C", worktree, "commit", "--quiet", "--allow-empty", "-m", "agent work")
 
 
+def commit_on_a_detached_head(worktree: Path, _clone: Path) -> None:
+    """Commit on a detached HEAD, which no branch records."""
+    git("-C", worktree, "switch", "--quiet", "--detach")
+    git("-C", worktree, "commit", "--quiet", "--allow-empty", "-m", "agent work")
+
+
 def push_the_branch(worktree: Path, _clone: Path) -> None:
     """Push the run's branch unchanged, as an agent opening a pull request might."""
     git("-C", worktree, "push", "--quiet", "origin", "HEAD")
@@ -687,6 +693,10 @@ class RecoveryCase(NamedTuple):
         pytest.param(
             RecoveryCase(commit_on_an_own_branch, kept=True),
             id="unpushed commit",
+        ),
+        pytest.param(
+            RecoveryCase(commit_on_a_detached_head, kept=True),
+            id="detached commit",
         ),
         pytest.param(RecoveryCase(push_the_branch, kept=True), id="pushed branch"),
     ],
@@ -740,14 +750,14 @@ def test_a_recovery_checkout_of_a_deleted_clone_is_forgotten(tmp_path: Path) -> 
     assert load_state().recovery == []
 
 
+@pytest.mark.usefixtures("clone")
 def test_holds_work_commands(
-    clone: Path,
     config: Config,
     make_repo: Callable[..., Repo],
     spy: Callable[[Any, str], Spy],
     tmp_path: Path,
 ) -> None:
-    """Each check reads git's output, whatever its exit code."""
+    """Each check reads git's output in the worktree, whatever its exit code."""
     checkout = prepare_checkout(
         make_repo(),
         config.prompt("update-deps"),
@@ -755,28 +765,81 @@ def test_holds_work_commands(
         State(),
         tmp_path / "l",
     )
-    git("-C", checkout.worktree, "commit", "--quiet", "--allow-empty", "-m", "work")
     sh = spy(checkouts, "sh")
-    assert checkouts.holds_work(checkout)
+    assert not checkouts.holds_work(checkout)
+    git_in = ("git", "-C", checkout.worktree)
     head = f"refs/heads/{checkout.branch}"
     check = {"check": False}
     assert sh.calls == [
-        (("git", "-C", checkout.worktree, "status", "--porcelain"), check),
-        (
-            (
-                "git",
-                "-C",
-                clone,
-                "for-each-ref",
-                f"refs/remotes/origin/{checkout.branch}",
-            ),
-            check,
-        ),
-        (
-            ("git", "-C", clone, "for-each-ref", "--format=%(refname)", head),
-            check,
-        ),
-        (("git", "-C", clone, "log", "--oneline", head, "--not", "--remotes"), check),
+        ((*git_in, "status", "--porcelain"), check),
+        ((*git_in, "branch", "--show-current"), check),
+        ((*git_in, "for-each-ref", f"refs/remotes/origin/{checkout.branch}"), check),
+        ((*git_in, "for-each-ref", "--format=%(refname)", head), check),
+        ((*git_in, "log", "--oneline", "HEAD", head, "--not", "--remotes"), check),
+    ]
+
+
+def test_an_interrupted_agents_unrecorded_branch_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+) -> None:
+    """Work on a branch the agent switched to is kept, though none was recorded."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    commit_on_an_own_branch(checkout.worktree, clone)
+    assert checkout.final_branch is None
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+
+
+def test_a_worktree_on_a_pushed_unrecorded_branch_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+) -> None:
+    """A pushed branch the agent switched to may have a pull request, so it stays."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    git("-C", checkout.worktree, "switch", "--quiet", "-c", "agent/own-branch")
+    git("-C", checkout.worktree, "push", "--quiet", "origin", "HEAD")
+    git("-C", clone, "fetch", "--quiet", "origin")
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+
+
+def test_a_missing_worktree_checks_only_the_recorded_branches(
+    clone: Path,
+    tmp_path: Path,
+    spy: Callable[[Any, str], Spy],
+) -> None:
+    """Without a worktree, the clone's own HEAD is never mistaken for the run's."""
+    git("-C", clone, "commit", "--quiet", "--allow-empty", "-m", "clone's own work")
+    checkout = Checkout(
+        repo="octo/project",
+        clone=clone,
+        worktree=tmp_path / "gone",
+        branch="never-created",
+        log=tmp_path / "l",
+        started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+    )
+    sh = spy(checkouts, "sh")
+    assert not checkouts.holds_work(checkout)
+    refs = ("git", "-C", clone, "for-each-ref")
+    check = {"check": False}
+    assert sh.calls == [
+        ((*refs, "refs/remotes/origin/never-created"), check),
+        ((*refs, "--format=%(refname)", "refs/heads/never-created"), check),
     ]
 
 

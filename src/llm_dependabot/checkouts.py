@@ -132,18 +132,27 @@ def holds_work(checkout: Checkout) -> bool:
     """
     if not checkout.clone.exists():
         return False
-    status = ("git", "-C", checkout.worktree, "status", "--porcelain")
-    if checkout.worktree.exists() and sh(*status, check=False):
-        return True
     git = ("git", "-C", checkout.clone)
-    branches = sorted({checkout.branch, checkout.final_branch or checkout.branch})
-    pushed = [f"refs/remotes/origin/{branch}" for branch in branches]
+    branches = {checkout.branch, checkout.final_branch or checkout.branch}
+    revisions = []
+    if checkout.worktree.exists():
+        git = ("git", "-C", checkout.worktree)
+        if sh(*git, "status", "--porcelain", check=False):
+            return True
+        # The agent may have committed on a detached HEAD, or on a branch it
+        # switched to before an interruption could record it as final_branch.
+        if current := sh(*git, "branch", "--show-current", check=False):
+            branches.add(current)
+        revisions.append("HEAD")
+    names = sorted(branches)
+    pushed = [f"refs/remotes/origin/{branch}" for branch in names]
     if sh(*git, "for-each-ref", *pushed, check=False):
         return True
-    heads = [f"refs/heads/{branch}" for branch in branches]
-    local = sh(*git, "for-each-ref", "--format=%(refname)", *heads, check=False)
-    unpushed = ("log", "--oneline", *local.split(), "--not", "--remotes")
-    return bool(local and sh(*git, *unpushed, check=False))
+    heads = ("for-each-ref", "--format=%(refname)", *(f"refs/heads/{b}" for b in names))
+    revisions += sh(*git, *heads, check=False).split()
+    unpushed = ("log", "--oneline", *revisions, "--not", "--remotes")
+    # Without revisions, git log would fall back to the clone's own HEAD.
+    return bool(revisions and sh(*git, *unpushed, check=False))
 
 
 def release_empty_recovery(state: State) -> None:
