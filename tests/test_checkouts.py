@@ -5,7 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import pytest
 
@@ -639,3 +639,159 @@ def test_a_failed_final_lookup_preserves_agent_work_and_its_managed_clone(
     cleanup_finished(saved)
     assert clone.exists()
     assert load_state().recovery == [checkout]
+
+
+def change_nothing(_worktree: Path, _clone: Path) -> None:
+    """Fail before touching the checkout, as an agent refused by a quota does."""
+
+
+def leave_a_change(worktree: Path, _clone: Path) -> None:
+    """Leave an uncommitted change in the worktree."""
+    (worktree / "notes.txt").write_text("unfinished\n")
+
+
+def commit_on_an_own_branch(worktree: Path, _clone: Path) -> None:
+    """Commit on a branch of the agent's own, without pushing."""
+    git("-C", worktree, "switch", "--quiet", "-c", "agent/own-branch")
+    git("-C", worktree, "commit", "--quiet", "--allow-empty", "-m", "agent work")
+
+
+def push_the_branch(worktree: Path, _clone: Path) -> None:
+    """Push the run's branch unchanged, as an agent opening a pull request might."""
+    git("-C", worktree, "push", "--quiet", "origin", "HEAD")
+
+
+def remove_worktree_and_branch(worktree: Path, clone: Path) -> None:
+    """Leave nothing behind, as a user tidying up by hand would."""
+    branch = git("-C", worktree, "branch", "--show-current")
+    git("-C", clone, "worktree", "remove", worktree)
+    git("-C", clone, "branch", "-D", branch)
+
+
+class RecoveryCase(NamedTuple):
+    """What a failed agent left in its checkout, and whether cleanup keeps it."""
+
+    act: Callable[[Path, Path], None]
+    kept: bool
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(RecoveryCase(change_nothing, kept=False), id="untouched"),
+        pytest.param(
+            RecoveryCase(remove_worktree_and_branch, kept=False),
+            id="already removed",
+        ),
+        pytest.param(RecoveryCase(leave_a_change, kept=True), id="uncommitted change"),
+        pytest.param(
+            RecoveryCase(commit_on_an_own_branch, kept=True),
+            id="unpushed commit",
+        ),
+        pytest.param(RecoveryCase(push_the_branch, kept=True), id="pushed branch"),
+    ],
+)
+def test_cleanup_removes_recovery_checkouts_that_hold_no_work(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+    case: RecoveryCase,
+) -> None:
+    """Failed runs that changed nothing are removed; any work is kept for recovery."""
+    state = State()
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        state,
+        clone.parent / "l",
+    )
+    case.act(checkout.worktree, clone)
+    checkout.final_branch = (
+        git("-C", checkout.worktree, "branch", "--show-current")
+        if checkout.worktree.exists()
+        else None
+    )
+    state.recovery = [checkout]
+    capsys.readouterr()
+
+    cleanup_finished(state)
+
+    assert load_state().recovery == ([checkout] if case.kept else [])
+    assert checkout.worktree.exists() is case.kept
+    assert (checkout.branch in git("-C", clone, "branch", "--list")) is case.kept
+    removal = f"{checkout.worktree}: recovery checkout holds no work; removing it"
+    assert (removal in capsys.readouterr().out) is not case.kept
+
+
+def test_a_recovery_checkout_of_a_deleted_clone_is_forgotten(tmp_path: Path) -> None:
+    """A recovery entry whose clone the user deleted holds no work."""
+    gone = tmp_path / "gone"
+    checkout = Checkout(
+        repo="octo/project",
+        clone=gone,
+        worktree=gone / "wt",
+        branch="b",
+        log=tmp_path / "l",
+        started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+    )
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == []
+
+
+def test_holds_work_commands(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    spy: Callable[[Any, str], Spy],
+    tmp_path: Path,
+) -> None:
+    """Each check reads git's output, whatever its exit code."""
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        tmp_path / "l",
+    )
+    git("-C", checkout.worktree, "commit", "--quiet", "--allow-empty", "-m", "work")
+    sh = spy(checkouts, "sh")
+    assert checkouts.holds_work(checkout)
+    head = f"refs/heads/{checkout.branch}"
+    check = {"check": False}
+    assert sh.calls == [
+        (("git", "-C", checkout.worktree, "status", "--porcelain"), check),
+        (
+            (
+                "git",
+                "-C",
+                clone,
+                "for-each-ref",
+                f"refs/remotes/origin/{checkout.branch}",
+            ),
+            check,
+        ),
+        (
+            ("git", "-C", clone, "for-each-ref", "--format=%(refname)", head),
+            check,
+        ),
+        (("git", "-C", clone, "log", "--oneline", head, "--not", "--remotes"), check),
+    ]
+
+
+def test_a_kept_recovery_checkout_does_not_stop_the_rest_being_removed(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+) -> None:
+    """Checkouts after one holding work are still checked and removed."""
+    prompts = [config.prompt("update-deps"), config.prompt("simplify-codebase")]
+    with_work, empty = (
+        prepare_checkout(make_repo(), prompt, config, State(), clone.parent / "l")
+        for prompt in prompts
+    )
+    leave_a_change(with_work.worktree, clone)
+    cleanup_finished(State(recovery=[with_work, empty]))
+    assert load_state().recovery == [with_work]
+    assert not empty.worktree.exists()

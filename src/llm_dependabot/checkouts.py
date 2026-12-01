@@ -123,6 +123,42 @@ def remove_checkout(checkout: Checkout) -> None:
         sh("git", "-C", clone, "branch", "-D", branch, check=False)
 
 
+def holds_work(checkout: Checkout) -> bool:
+    """Whether a checkout has changes, unpushed commits, or a pushed branch.
+
+    An agent that fails before changing anything, such as one refused by a
+    usage quota, leaves a checkout with nothing to recover. A pushed branch
+    counts as work: its pull request may exist, so the checkout stays listed.
+    """
+    if not checkout.clone.exists():
+        return False
+    status = ("git", "-C", checkout.worktree, "status", "--porcelain")
+    if checkout.worktree.exists() and sh(*status, check=False):
+        return True
+    git = ("git", "-C", checkout.clone)
+    branches = sorted({checkout.branch, checkout.final_branch or checkout.branch})
+    pushed = [f"refs/remotes/origin/{branch}" for branch in branches]
+    if sh(*git, "for-each-ref", *pushed, check=False):
+        return True
+    heads = [f"refs/heads/{branch}" for branch in branches]
+    local = sh(*git, "for-each-ref", "--format=%(refname)", *heads, check=False)
+    unpushed = ("log", "--oneline", *local.split(), "--not", "--remotes")
+    return bool(local and sh(*git, *unpushed, check=False))
+
+
+def release_empty_recovery(state: State) -> None:
+    """Remove recovery checkouts that hold no work, so they do not pile up."""
+    kept = []
+    for checkout in state.recovery:
+        if holds_work(checkout):
+            kept.append(checkout)
+            continue
+        log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
+        remove_checkout(checkout)
+    state.recovery = kept
+    save_state(state)
+
+
 def clone_is_disposable(clone: Path) -> tuple[bool, str]:
     """Whether a clone holds no local work; if not, a reason saying why."""
     if sh("git", "-C", clone, "status", "--porcelain", check=False):
@@ -158,7 +194,11 @@ def delete_unused_managed_clones(state: State) -> None:
 
 
 def cleanup_finished(state: State) -> None:
-    """Remove checkouts whose pull requests finished, then unused clones."""
+    """Remove finished and empty checkouts, then unused clones.
+
+    Finished checkouts are those whose pull requests were merged or closed;
+    empty ones are recovery checkouts that hold no work.
+    """
     remaining = []
     for entry in state.pending:
         pr_ref = f"{entry.repo}#{entry.pr_number}"
@@ -175,4 +215,5 @@ def cleanup_finished(state: State) -> None:
             remaining.append(entry)
     state.pending = remaining
     save_state(state)
+    release_empty_recovery(state)
     delete_unused_managed_clones(state)

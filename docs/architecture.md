@@ -75,11 +75,12 @@ validate the configuration, state, and `gh` output, [PyYAML](https://pyyaml.org)
 ## Cleanup
 
 Cleanup runs at the end of every run and on its own schedule. Once a pull
-request is merged or closed, its worktree and local branch are removed. A
-clone that did not exist before the run is then deleted, unless it has
-uncommitted changes, other worktrees, or unpushed commits; it is kept and
-retried at the next cleanup. A scheduled cleanup that finds a run in progress
-skips that turn.
+request is merged or closed, its worktree and local branch are removed.
+Recovery checkouts that hold no work (no uncommitted changes, unpushed
+commits, or pushed branch) are removed the same way. A clone that did not
+exist before the run is then deleted, unless it has uncommitted changes, other
+worktrees, or unpushed commits; it is kept and retried at the next cleanup. A
+scheduled cleanup that finds a run in progress skips that turn.
 
 ## State
 
@@ -88,6 +89,6 @@ the clones llm-dependabot created, and the date each prompt last ran in each
 repository. It also records recovery checkouts before starting their agents;
 failed or interrupted runs, and runs whose pull request lookup fails, retain
 these checkouts for manual recovery. `make status` lists their paths and logs,
-and cleanup keeps their managed clones. See [Recovery](usage.md#recovering-a-failed-run).
-It is written atomically, and a lock
-keeps a scheduled run and a cleanup from changing it at the same time.
+and cleanup keeps those holding work, with their managed clones. See
+[Recovery](usage.md#recovering-a-failed-run). It is written atomically, and a
+lock keeps a scheduled run and a cleanup from changing it at the same time.
