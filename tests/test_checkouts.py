@@ -247,6 +247,18 @@ def commit_locally(clone: Path) -> None:
     git("-C", clone, "commit", "--quiet", "-am", "local")
 
 
+def stash_a_change(clone: Path) -> None:
+    """Stash an uncommitted change, leaving the working tree clean."""
+    edit_a_file(clone)
+    git("-C", clone, "stash", "--quiet")
+
+
+def hide_untracked_files(clone: Path) -> None:
+    """Add an untracked file that the clone's config hides from git status."""
+    git("-C", clone, "config", "status.showUntrackedFiles", "no")
+    (clone / "new.txt").write_text("untracked\n")
+
+
 def add_a_worktree(clone: Path) -> None:
     """Add a worktree of the clone's own."""
     git("-C", clone, "worktree", "add", "--quiet", "--detach", clone.parent / "wt")
@@ -257,6 +269,12 @@ def add_a_worktree(clone: Path) -> None:
     [
         pytest.param(leave_clean, (True, ""), id="clean"),
         pytest.param(edit_a_file, (False, "has uncommitted changes"), id="edited"),
+        pytest.param(
+            hide_untracked_files,
+            (False, "has uncommitted changes"),
+            id="hidden untracked file",
+        ),
+        pytest.param(stash_a_change, (False, "has stashed changes"), id="stash"),
         pytest.param(
             commit_locally,
             (False, "has local commits that are not on the remote"),
@@ -284,7 +302,8 @@ def test_clone_is_disposable_commands(
     assert clone_is_disposable(clone) == (True, "")
     check = {"check": False}
     assert sh.calls == [
-        (("git", "-C", clone, "status", "--porcelain"), check),
+        (("git", "-C", clone, *checkouts.STATUS), check),
+        (("git", "-C", clone, "stash", "list"), check),
         (("git", "-C", clone, "worktree", "list", "--porcelain"), check),
         (
             (
@@ -662,6 +681,31 @@ def commit_on_a_detached_head(worktree: Path, _clone: Path) -> None:
     git("-C", worktree, "commit", "--quiet", "--allow-empty", "-m", "agent work")
 
 
+def leave_a_hidden_untracked_file(worktree: Path, _clone: Path) -> None:
+    """Leave a new file that the configuration hides from git status."""
+    git("-C", worktree, "config", "status.showUntrackedFiles", "no")
+    (worktree / "new.txt").write_text("unfinished\n")
+
+
+def stash_the_work(worktree: Path, _clone: Path) -> None:
+    """Stash an edit, leaving the worktree clean and the branch unchanged."""
+    (worktree / "README.md").write_text("unfinished\n")
+    git("-C", worktree, "stash", "--quiet")
+
+
+def stash_on_a_detached_head(worktree: Path, _clone: Path) -> None:
+    """Stash an edit made on a detached HEAD."""
+    git("-C", worktree, "switch", "--quiet", "--detach")
+    stash_the_work(worktree, _clone)
+
+
+def stash_in_the_clone_elsewhere(_worktree: Path, clone: Path) -> None:
+    """Stash unrelated work on another branch of the clone the run shares."""
+    git("-C", clone, "switch", "--quiet", "-c", "my-work")
+    (clone / "README.md").write_text("mine\n")
+    git("-C", clone, "stash", "--quiet")
+
+
 def push_the_branch(worktree: Path, _clone: Path) -> None:
     """Push the run's branch unchanged, as an agent opening a pull request might."""
     git("-C", worktree, "push", "--quiet", "origin", "HEAD")
@@ -689,7 +733,20 @@ class RecoveryCase(NamedTuple):
             RecoveryCase(remove_worktree_and_branch, kept=False),
             id="already removed",
         ),
+        pytest.param(
+            RecoveryCase(stash_in_the_clone_elsewhere, kept=False),
+            id="another branch's stash",
+        ),
         pytest.param(RecoveryCase(leave_a_change, kept=True), id="uncommitted change"),
+        pytest.param(
+            RecoveryCase(leave_a_hidden_untracked_file, kept=True),
+            id="hidden untracked file",
+        ),
+        pytest.param(RecoveryCase(stash_the_work, kept=True), id="stash"),
+        pytest.param(
+            RecoveryCase(stash_on_a_detached_head, kept=True),
+            id="detached stash",
+        ),
         pytest.param(
             RecoveryCase(commit_on_an_own_branch, kept=True),
             id="unpushed commit",
@@ -771,8 +828,9 @@ def test_holds_work_commands(
     head = f"refs/heads/{checkout.branch}"
     check = {"check": False}
     assert sh.calls == [
-        ((*git_in, "status", "--porcelain"), check),
+        ((*git_in, *checkouts.STATUS), check),
         ((*git_in, "branch", "--show-current"), check),
+        ((*git_in, "stash", "list", "--format=%gs"), check),
         ((*git_in, "for-each-ref", f"refs/remotes/origin/{checkout.branch}"), check),
         ((*git_in, "for-each-ref", "--format=%(refname)", head), check),
         ((*git_in, "log", "--oneline", "HEAD", head, "--not", "--remotes"), check),
@@ -838,6 +896,7 @@ def test_a_missing_worktree_checks_only_the_recorded_branches(
     refs = ("git", "-C", clone, "for-each-ref")
     check = {"check": False}
     assert sh.calls == [
+        (("git", "-C", clone, "stash", "list", "--format=%gs"), check),
         ((*refs, "refs/remotes/origin/never-created"), check),
         ((*refs, "--format=%(refname)", "refs/heads/never-created"), check),
     ]
@@ -858,3 +917,19 @@ def test_a_kept_recovery_checkout_does_not_stop_the_rest_being_removed(
     cleanup_finished(State(recovery=[with_work, empty]))
     assert load_state().recovery == [with_work]
     assert not empty.worktree.exists()
+
+
+@pytest.mark.parametrize(
+    ("subject", "stashed"),
+    [
+        pytest.param("WIP on run: 1234567 initial", True, id="automatic message"),
+        pytest.param("On run: my message", True, id="custom message"),
+        pytest.param("WIP on (no branch): 1234567 initial", True, id="detached"),
+        pytest.param("WIP on runner: 1234567 initial", False, id="prefix of a name"),
+        pytest.param("WIP on main: 1234567 initial", False, id="another branch"),
+        pytest.param("", False, id="no stashes"),
+    ],
+)
+def test_stashed_on(subject: str, *, stashed: bool) -> None:
+    """Stashes count only when made on one of the given branches."""
+    assert checkouts.stashed_on(["run", "(no branch)"], subject) is stashed

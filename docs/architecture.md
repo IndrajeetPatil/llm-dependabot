@@ -76,11 +76,12 @@ validate the configuration, state, and `gh` output, [PyYAML](https://pyyaml.org)
 
 Cleanup runs at the end of every run and on its own schedule. Once a pull
 request is merged or closed, its worktree and local branch are removed.
-Recovery checkouts that hold no work (no uncommitted changes, unpushed
-commits, or pushed branch) are removed the same way. A clone that did not
-exist before the run is then deleted, unless it has uncommitted changes, other
-worktrees, or unpushed commits; it is kept and retried at the next cleanup. A
-scheduled cleanup that finds a run in progress skips that turn.
+Recovery checkouts that hold no work (no uncommitted changes, stashes,
+unpushed commits, or pushed branch) are removed the same way. A clone that did
+not exist before the run is then deleted, unless it has uncommitted changes,
+stashes, other worktrees, or unpushed commits; it is kept and retried at the
+next cleanup. A scheduled cleanup that finds a run in progress skips that
+turn.
 
 ## State
 

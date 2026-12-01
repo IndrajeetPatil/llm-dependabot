@@ -123,8 +123,24 @@ def remove_checkout(checkout: Checkout) -> None:
         sh("git", "-C", clone, "branch", "-D", branch, check=False)
 
 
+# Lists every untracked file, whatever status.showUntrackedFiles is set to.
+STATUS = ("status", "--porcelain", "--untracked-files=all")
+
+
+def stashed_on(branches: list[str], stashes: str) -> bool:
+    """Whether any stash, listed by reflog subject, was made on one of the branches.
+
+    Git names the branch in each subject, as `WIP on <branch>: ...` or
+    `On <branch>: ...`, and uses `(no branch)` for a detached HEAD.
+    """
+    prefixes = tuple(
+        f"{kind}{branch}:" for kind in ("WIP on ", "On ") for branch in branches
+    )
+    return any(line.startswith(prefixes) for line in stashes.splitlines())
+
+
 def holds_work(checkout: Checkout) -> bool:
-    """Whether a checkout has changes, unpushed commits, or a pushed branch.
+    """Whether a checkout has changes, stashes, unpushed commits, or a pushed branch.
 
     An agent that fails before changing anything, such as one refused by a
     usage quota, leaves a checkout with nothing to recover. A pushed branch
@@ -137,7 +153,7 @@ def holds_work(checkout: Checkout) -> bool:
     revisions = []
     if checkout.worktree.exists():
         git = ("git", "-C", checkout.worktree)
-        if sh(*git, "status", "--porcelain", check=False):
+        if sh(*git, *STATUS, check=False):
             return True
         # The agent may have committed on a detached HEAD, or on a branch it
         # switched to before an interruption could record it as final_branch.
@@ -145,6 +161,10 @@ def holds_work(checkout: Checkout) -> bool:
             branches.add(current)
         revisions.append("HEAD")
     names = sorted(branches)
+    # Stashes are shared by all of a clone's worktrees; keep only the run's.
+    stashes = sh(*git, "stash", "list", "--format=%gs", check=False)
+    if stashed_on([*names, "(no branch)"], stashes):
+        return True
     pushed = [f"refs/remotes/origin/{branch}" for branch in names]
     if sh(*git, "for-each-ref", *pushed, check=False):
         return True
@@ -170,8 +190,10 @@ def release_empty_recovery(state: State) -> None:
 
 def clone_is_disposable(clone: Path) -> tuple[bool, str]:
     """Whether a clone holds no local work; if not, a reason saying why."""
-    if sh("git", "-C", clone, "status", "--porcelain", check=False):
+    if sh("git", "-C", clone, *STATUS, check=False):
         return False, "has uncommitted changes"
+    if sh("git", "-C", clone, "stash", "list", check=False):
+        return False, "has stashed changes"
     worktrees = sh("git", "-C", clone, "worktree", "list", "--porcelain", check=False)
     if worktrees.count("worktree ") > 1:
         return False, "has other worktrees"
