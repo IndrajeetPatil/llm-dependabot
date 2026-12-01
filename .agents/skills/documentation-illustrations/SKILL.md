@@ -75,7 +75,9 @@ and spelling.
 ```
 
 For a follow-up edit, state what to preserve (every element, position, arrow,
-icon, colour, and other label) and the single change to make.
+icon, colour, and other label) and the single change to make, then fold the
+change into the stored prompt in place and remove any superseded prompt text or
+edit history.
 
 ## Check the result
 
@@ -90,8 +92,13 @@ icon, colour, and other label) and the single change to make.
 
 - Use the agent's image generation tool. Without one, draw simple diagrams as
   hand-written SVG using the same tokens, or stop and ask.
+
 - Save raster output as WebP in `docs/images/` with a kebab-case name, and
   embed it with alt text that states what the diagram shows.
-- Record the final prompt and any edit prompts in `docs/images/README.md` and
-  the adjacent `.prompt.txt` files, so the next figure can start from them.
+
+- Record one current prompt per figure in `docs/images/README.md` and the
+  adjacent `.prompt.txt` files, updating it in place to reflect the shipped
+  illustration rather than retaining separate edit prompts or history, so the
+  next figure can start from it.
+
 - Change `DESIGN.md` only when the illustration rules change.
