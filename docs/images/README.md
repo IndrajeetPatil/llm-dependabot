@@ -30,8 +30,6 @@ The hex sticker is drawn by hand; see [hextools](../../hextools/README.md).
 - **File:** `docs/images/autonomous-evolution.webp`
 - **Companion:** [`autonomous-evolution.prompt.txt`](autonomous-evolution.prompt.txt)
 
-
-
 ```text
 Use case: infographic-diagram. Asset type: documentation illustration for the “Autonomous evolution” guide. Create a new landscape 3:2 editorial diagram showing the autonomous delivery feedback loop. Use warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, and restrained teal #14584d for the flow. Use a large Fraunces-like serif title, Hanken-like sans labels, flat outline icons, thin orthogonal arrows, generous whitespace, and no cards, shadows, gradients, texture, 3D, emoji, decorative footer, ordinal numbering, extra text, invented facts, or logos. British English.
 
@@ -41,23 +39,20 @@ Show a left-to-right flow: “Signal” (note “New releases, code smells, sear
 
 Draw a failure loop from Quality gates back to Coding agent labelled “Failures”; a findings loop from Independent reviewer back to Coding agent labelled “Findings”; and an approval arrow from Independent reviewer to Squash-merge labelled “Approval”. Draw a return loop from Production to Signal. Use a friendly flat outline robot for Coding agent and another robot with simple glasses for Independent reviewer. Use a software-package outline icon for Production. Keep arrows distinct and avoid crossings.
 ```
+
 ### Learn from mistakes
 
 - **File:** `docs/images/learn-from-mistakes.webp`
 - **Companion:** [`learn-from-mistakes.prompt.txt`](learn-from-mistakes.prompt.txt)
 
-
-
 ```text
 Use case: infographic-diagram. Asset type: documentation illustration for the “Autonomous evolution” guide. Input image: use the existing llm-dependabot illustration only as reference for its warm-paper palette, editorial typography, fine separators, restrained teal linework, and whitespace. Create a new illustration about learning from mistakes; do not copy the reference content or arrangement. Landscape 3:2. Title exactly: “Learn from mistakes”. Use warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, restrained teal #14584d, large Fraunces-like serif title, Hanken-like sans labels, flat outline icons, fine orthogonal arrows, and no cards. Show this flow: “Failing check, review finding, or regression” → “Trace the cause” → split into two parallel paths: “Fix the code” and “Fix the guidance” (small note: “AGENTS.md, a skill or its assets, or a prompt”). Both paths converge on “Same quality gates and review” → “Later runs avoid the mistake”. Use readable branch and rejoin arrows with no crossed lines; make clear that both code and guidance fixes go through the same quality gates and review before later runs avoid repeating the mistake. Exact wording, spelling, and punctuation as given. British English. No shadows, gradients, texture, 3D, cards, emoji, footer, ordinal numbering, extra text, invented facts, or logos.
 ```
+
 ### Architecture overview
 
 - **File:** `docs/images/architecture-overview.webp`
 - **Companion:** [`architecture-overview.prompt.txt`](architecture-overview.prompt.txt)
-
-
-
 
 ```text
 Use case: infographic-diagram. Asset type: documentation infographic showing how llm-dependabot works. Create a landscape 3:2 illustration with warm paper #faf8f4, ink #201d18, muted ink #5d574c, hairlines #e3ded2, restrained teal #14584d, Fraunces-like serif title and band headings, Hanken-like sans labels, generous whitespace, and thin orthogonal arrows. Use an accurate Apple silhouette for the macOS app and an authentic GitHub Octocat for discovery; keep marks simple and single-colour teal. Generic outline icons are suitable for scheduler, shell, worktree, agent, pull request, and cleanup. No fake App Store mark, shadows, gradients, texture, 3D, cards, emoji, decorative footer, ordinal numbers, or invented text. British English.
@@ -72,12 +67,11 @@ Band “Agent opens a pull request”, summary “The run is tracked and cleaned
 
 Keep the three horizontal bands aligned, with summaries left and flows right. Exact text and spelling.
 ```
+
 ### Software Giga Factory
 
 - **File:** `docs/images/giga-factory.webp`
 - **Companion:** [`giga-factory.prompt.txt`](giga-factory.prompt.txt)
-
-
 
 ```text
 Use case: infographic-diagram. Asset type: README overview illustration for llm-dependabot, a scheduler that runs repository-owned coding prompts with an agent. Create a landscape 3:2 editorial diagram titled exactly “Software Giga Factory”. Use docs/images/architecture-overview.webp, “How llm-dependabot works”, as the visual style reference: warm paper #faf8f4, ink #201d18, muted ink #5d574c, hairlines #e3ded2, restrained teal #14584d, Fraunces-like serif headings, Hanken-like sans labels, flat single-colour outline icons, thin orthogonal arrows, and generous whitespace. Match its restrained typography, linework, separators, and clear band hierarchy. Use monochrome teal outline interpretations of the Python and R marks, never their colourful official marks. No shadows, gradients, texture, 3D, cards, emoji, decorative footer, or invented statistics. Keep text legible at README width. British English.
@@ -92,12 +86,12 @@ Lower band “Each project has its own software factory”, summary exactly “P
 
 Footer note exactly “Weekly group schedules; monthly prompts run when due; one repository and due prompt at a time”. Do not show Mac, Apple, launchd, shell commands, private repository names, credentials, or exact monthly dates. Ensure every label is exact, spelling is correct, arrows are distinct and clear, and all factory stages are visible at README width.
 ```
+
 ### Process and run
 
 - **File:** `docs/images/process-and-run.webp`
 
 - **Companion:** [`process-and-run.prompt.txt`](process-and-run.prompt.txt)
-
 
 ```text
 Use case: infographic-diagram. Asset type: documentation diagram for llm-dependabot's process tree and per-repository run. Create a landscape 3:2 editorial infographic with warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, sparse teal #14584d, and muted rust #9a3d2e for the worktree-removal icon. Use Fraunces-like serif title and band headings, Hanken-like sans labels, flat outline icons, and thin orthogonal arrows. Two horizontal bands, no cards, shadows, gradients, texture, 3D, emoji, or decorative footer. British English.
@@ -108,12 +102,12 @@ Top band “Responsible process”: “launchd” → “LLM Dependabot app” (
 
 Bottom band “One repository run”: “Discover repository and prompt” → decision “Prompt due?” (note “weekly, or monthly not yet run this month”). “No” leads to “Skip”. “Yes” continues to decision “Project copy exists?” with “Yes → Update existing copy” and “No → Prepare a new copy”; rejoin at “Create Git worktree” → “Run coding agent with a time limit” → decision “Pull request opened?”. Yes branch: “Record pending state” → “Record run date”. No branch: “Remove worktree” → “Record run date”. Put the note “Every completed run counts towards the cadence” beside the date outcomes. Mark the segment “Create Git worktree” → agent → pull-request decision as repeating for each due prompt in the repository. Add muted note “Pull requests are labelled while the agent works” inside the dashed repeat area, below the coding-agent node. Footer exactly “Failures are logged and not recorded; the next prompt or repository still runs”. Make all branches distinct, non-crossing, and legible.
 ```
+
 ### Usage overview
 
 - **File:** `docs/images/usage-overview.webp`
 
 - **Companion:** [`usage-overview.prompt.txt`](usage-overview.prompt.txt)
-
 
 ```text
 Use case: infographic-diagram. Asset type: documentation infographic for the llm-dependabot usage guide. Create a landscape 3:2 editorial infographic with warm paper #faf8f4, ink #201d18, muted ink #5d574c, hairlines #e3ded2, restrained teal #14584d, Fraunces-like serif headings, Hanken-like sans labels, generous whitespace, flat outline icons, and no cards, shadows, gradients, texture, 3D, emoji, or decorative footer. British English.
@@ -127,12 +121,11 @@ Title “Using llm-dependabot”. Show three sections:
 
 Keep text and arrows exact, legible, and correctly directed.
 ```
+
 ### Execution lifecycle and isolation
 
 - **File:** `docs/images/execution-lifecycle.webp`
 - **Companion:** [`execution-lifecycle.prompt.txt`](execution-lifecycle.prompt.txt)
-
-
 
 ```text
 Use case: infographic-diagram. Asset type: documentation infographic for the architecture guide. Create a landscape 3:2 diagram with warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, and base teal #14584d for path and line icons. Use elegant Fraunces-like serif title and band headings, restrained Hanken-like sans labels, delicate flat outline icons, thin orthogonal arrows, generous whitespace, and three horizontal bands with heading and summary on the left and flow on the right. No bright turquoise, heavy icons, bold or condensed sans type, shadows, gradients, texture, cards, 3D, or decorative footer. Keep labels legible at documentation width. British English.
@@ -147,12 +140,12 @@ Band “Run tracking and cleanup”, summary “Runs stay coordinated until pull
 
 Use a clock, app shield, terminal, repository, Git worktree, untouched checkout, coordination lock, pull-request document, and cleanup brush icons. Preserve the clear left-to-right flow. Do not include implementation identifiers such as filelock or state.json.
 ```
+
 ### Development toolchain and tech stack
 
 - **File:** `docs/images/tech-stack.webp`
 
 - **Companion:** [`tech-stack.prompt.txt`](tech-stack.prompt.txt)
-
 
 ```text
 Use case: infographic-diagram. Asset type: documentation diagram for llm-dependabot's development toolchain. Create a landscape 3:2 editorial infographic using warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, and sparse teal #14584d. Use Fraunces-like serif title and band headings, Hanken-like sans labels, generous whitespace, flat outline icons, and thin orthogonal arrows. Keep the flow unboxed, with four horizontal bands separated by hairlines. No shadows, gradients, texture, 3D, cards, emoji, decorative footer, ordinal numbering, or invented facts. British English.
@@ -167,38 +160,32 @@ Band “Hygiene & local checks”, summary “Strict local linting, typing, depe
 
 Band “CI and supply chain”, summary “The same checks again on every pull request, with pinned actions”: “GitHub Actions workflows” (note “Zensical docs site”) → “actionlint and zizmor” (note “zizmor (pedantic)”) → “Gitleaks” (note “Scans the full history”) → “actions.lock” (note “gh-actions-lock”). Beneath the flow add the muted note “Homebrew and the Brewfile install tools”. Keep every label spelled exactly and legible within the four-band layout.
 ```
+
 ### Configured project groups and prompt cadence
 
 - **File:** `docs/images/ecosystem-schedule.webp`
 - **Companion:** [`ecosystem-schedule.prompt.txt`](ecosystem-schedule.prompt.txt)
 
-
-
-
 ```text
-Use case: infographic-diagram. Asset type: documentation diagram for llm-dependabot's configured project-group schedules and prompt cadence. Create a landscape 3:2 editorial infographic with warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, teal #14584d, a Fraunces-like serif title, clear Hanken-like sans labels, and generous whitespace. Use aligned rows and fine dividers. Draw all group icons, including recognisable Python and R marks, as flat, single-colour teal outline icons with matching stroke weight. No shadows, gradients, texture, 3D, cards, emoji, decorative footer, or invented facts. British English.
+Use case: infographic-diagram. Asset type: documentation diagram for llm-dependabot's configured project-group schedules and prompt cadence. Create a landscape 3:2 editorial infographic with warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, teal #14584d, a Fraunces-like serif title, clear Hanken-like sans labels, and generous whitespace. Use aligned rows and fine dividers. Draw all five group icons—including the Python and R language marks—as flat, single-colour teal (#14584d) outline icons with matching stroke weight and scale, centred in the same left icon column, with no official blue/yellow fills, gradients, shadows, texture, 3D, cards, emoji, decorative footer, or invented facts. British English.
 
 Title “Configured project groups and prompt cadence”
 Subtitle “Each group starts weekly; prompts run when due”
 
 Show five weekday-ordered rows:
-- “Web Applications”, note “TypeScript · JavaScript · Astro · Svelte · Vue · HTML · CSS”, schedule “Monday · 11:00”, cadence “update-deps weekly · simplify-codebase and gsc-analysis monthly”. Teal browser/code icon.
-- “Python”, note “Python”, schedule “Tuesday · 11:00”, cadence “update-deps weekly · simplify-codebase and gsc-analysis monthly”. Recognisable Python mark as a teal outline icon.
-- “Sundry”, note “Unmatched project types”, schedule “Wednesday · 11:00”, cadence “update-deps weekly · simplify-codebase and gsc-analysis monthly”. Teal mixed-collection/toolkit icon.
-- “R Packages”, note “R projects”, schedule “Thursday · 11:00”, cadence “all prompts monthly”. Recognisable R mark as a teal outline icon.
-- “Pull-request cleanup”, note “Removes worktrees and local branches after PRs merge or close”. Teal pruning shears, visually distinct from the Sundry icon. Do not state a cleanup interval.
+- “Web Applications”, note “TypeScript · JavaScript · Astro · Svelte · Vue · HTML · CSS”, schedule “Monday · 11:00”, cadence “update-deps weekly · simplify-codebase and gsc-analysis monthly”. Flat teal (#14584d) outline browser/code icon.
+- “Python”, note “Python”, schedule “Tuesday · 11:00”, cadence “update-deps weekly · simplify-codebase and gsc-analysis monthly”. Recognisable Python mark through its familiar silhouette, drawn as a clean flat, single-colour teal (#14584d) outline icon without blue/yellow fills.
+- “Sundry”, note “Unmatched project types”, schedule “Wednesday · 11:00”, cadence “update-deps weekly · simplify-codebase and gsc-analysis monthly”. Flat teal (#14584d) outline mixed-collection/toolkit icon.
+- “R Packages”, note “R projects”, schedule “Thursday · 11:00”, cadence “all prompts monthly”. Recognisable R mark through its familiar silhouette, drawn as a clean flat, single-colour teal (#14584d) outline icon without colour fills.
+- “Pull-request cleanup”, note “Removes worktrees and local branches after PRs merge or close” in the right column. Flat teal (#14584d) outline pruning shears, visually distinct from the Sundry icon. Do not state a cleanup interval.
 
 Keep all rows aligned, labels legible, exact wording, and logos accurate.
 ```
 
-**Edit prompt:** Preserve every title, subtitle, word, row, position, size, divider, icon, schedule, cadence, spacing, and colour exactly as shown. Make only one kind of change: restyle the Python and R language marks in their rows so they follow the same flat, single-colour teal outline icon treatment as the browser, toolkit, and pruning-shears icons. Keep each mark recognisable through its familiar silhouette, but draw both as clean teal (`#14584d`) outlines with no official blue/yellow fills, gradients, or shadows. Match the existing icon stroke weight and scale, centred in the same icon column. Do not alter any text or other elements.
 ### One schedule, multiple prompts
 
 - **File:** `docs/images/multiple-prompts.webp`
 - **Companion:** [`multiple-prompts.prompt.txt`](multiple-prompts.prompt.txt)
-
-
-
 
 ```text
 Use case: infographic-diagram. Asset type: documentation diagram for llm-dependabot's per-prompt run pattern. Create a landscape 3:2 editorial infographic with warm paper #faf8f4, ink #201d18, muted ink #5d574c, fine hairlines #e3ded2, sparse teal #14584d, a Fraunces-like serif title and section labels, Hanken-like sans labels, flat outline icons, and generous whitespace. Use thin left-to-right arrows and no cards, shadows, gradients, texture, 3D, emoji, decorative footer, ordinal numbering, or invented facts. British English.
@@ -216,11 +203,11 @@ Show four spacious horizontal rows separated by fine hairlines. Every row has it
 
 Use document icons for prompt labels, distinct worktree/branch icons, agent/terminal icons, and pull-request branch icons. Make clear every due prompt repeats the flow in sequence; do not imply parallel runs. Preserve the literal ellipsis. Ensure all labels are exact and legible at documentation width.
 ```
+
 ### Setup checklist
 
 - **File:** `docs/images/setup-checklist.webp`
 - **Companion:** [`setup-checklist.prompt.txt`](setup-checklist.prompt.txt)
-
 
 ```text
 Use case: infographic-diagram. Asset type: documentation illustration for llm-dependabot setup. Create a landscape 3:2 editorial checklist matching the warm-paper visual style, refined typography, fine dividers, precise thin outline icons, and generous whitespace. Use background #faf8f4, ink #201d18, muted ink #5d574c, hairlines #e3ded2, and sparse teal #14584d for icons and the arrow. Use Fraunces-like serif headings and Hanken-like sans labels. No cards, panels, shadows, gradients, texture, 3D, emoji, decorative footer, ordinal numbers, invented facts, or private repository names. Title exactly “Make the template yours”. British English.
