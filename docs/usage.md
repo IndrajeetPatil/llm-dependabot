@@ -105,7 +105,9 @@ that holds no work, such as one from an agent refused by a usage quota before
 it changed anything. It keeps any checkout with uncommitted or untracked
 changes, stashes made on its branches, unpushed commits (including on a
 detached HEAD or a branch the agent switched to), or a branch pushed to
-`origin`, and retains its managed clone, even if you remove the worktree.
+`origin`, and retains its managed clone, even if you remove the worktree. A
+checkout or clone that Git cannot inspect, such as one with a corrupt index, is
+kept too.
 
 1. Inspect the transcript and worktree, and check GitHub for a pull request.
    Push or copy any useful work before removing anything.

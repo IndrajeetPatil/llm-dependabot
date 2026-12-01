@@ -139,40 +139,52 @@ def stashed_on(branches: list[str], stashes: str) -> bool:
     return any(line.startswith(prefixes) for line in stashes.splitlines())
 
 
-def holds_work(checkout: Checkout) -> bool:
+def find_work(checkout: Checkout) -> bool:
     """Whether a checkout has changes, stashes, unpushed commits, or a pushed branch.
 
-    An agent that fails before changing anything, such as one refused by a
-    usage quota, leaves a checkout with nothing to recover. A pushed branch
-    counts as work: its pull request may exist, so the checkout stays listed.
+    Every git command must succeed: a failure, such as a corrupt index, says
+    nothing about the work inside, so it raises rather than reading as empty.
     """
-    if not checkout.clone.exists():
-        return False
     git = ("git", "-C", checkout.clone)
     branches = {checkout.branch, checkout.final_branch or checkout.branch}
     revisions = []
     if checkout.worktree.exists():
         git = ("git", "-C", checkout.worktree)
-        if sh(*git, *STATUS, check=False):
+        if sh(*git, *STATUS):
             return True
         # The agent may have committed on a detached HEAD, or on a branch it
         # switched to before an interruption could record it as final_branch.
-        if current := sh(*git, "branch", "--show-current", check=False):
+        if current := sh(*git, "branch", "--show-current"):
             branches.add(current)
         revisions.append("HEAD")
     names = sorted(branches)
     # Stashes are shared by all of a clone's worktrees; keep only the run's.
-    stashes = sh(*git, "stash", "list", "--format=%gs", check=False)
-    if stashed_on([*names, "(no branch)"], stashes):
+    if stashed_on([*names, "(no branch)"], sh(*git, "stash", "list", "--format=%gs")):
         return True
-    pushed = [f"refs/remotes/origin/{branch}" for branch in names]
-    if sh(*git, "for-each-ref", *pushed, check=False):
+    if sh(*git, "for-each-ref", *(f"refs/remotes/origin/{b}" for b in names)):
         return True
     heads = ("for-each-ref", "--format=%(refname)", *(f"refs/heads/{b}" for b in names))
-    revisions += sh(*git, *heads, check=False).split()
+    revisions += sh(*git, *heads).split()
     unpushed = ("log", "--oneline", *revisions, "--not", "--remotes")
     # Without revisions, git log would fall back to the clone's own HEAD.
-    return bool(revisions and sh(*git, *unpushed, check=False))
+    return bool(revisions and sh(*git, *unpushed))
+
+
+def holds_work(checkout: Checkout) -> bool:
+    """Whether a recovery checkout may hold work, so cleanup must keep it.
+
+    An agent that fails before changing anything, such as one refused by a
+    usage quota, leaves a checkout with nothing to recover. A pushed branch
+    counts as work: its pull request may exist, so the checkout stays listed.
+    A checkout git cannot inspect is kept, too.
+    """
+    if not checkout.clone.exists():
+        return False
+    try:
+        return find_work(checkout)
+    except subprocess.CalledProcessError as exc:
+        log(f"{checkout.worktree}: cannot inspect it, so keeping it: {exc.stderr}")
+        return True
 
 
 def release_empty_recovery(state: State) -> None:
@@ -188,19 +200,30 @@ def release_empty_recovery(state: State) -> None:
     save_state(state)
 
 
+def find_clone_work(clone: Path) -> str:
+    """What local work a clone holds, if any; git failures raise."""
+    git = ("git", "-C", clone)
+    if sh(*git, *STATUS):
+        return "has uncommitted changes"
+    if sh(*git, "stash", "list"):
+        return "has stashed changes"
+    if sh(*git, "worktree", "list", "--porcelain").count("worktree ") > 1:
+        return "has other worktrees"
+    if sh(*git, "log", "--branches", "--not", "--remotes", "--oneline"):
+        return "has local commits that are not on the remote"
+    return ""
+
+
 def clone_is_disposable(clone: Path) -> tuple[bool, str]:
-    """Whether a clone holds no local work; if not, a reason saying why."""
-    if sh("git", "-C", clone, *STATUS, check=False):
-        return False, "has uncommitted changes"
-    if sh("git", "-C", clone, "stash", "list", check=False):
-        return False, "has stashed changes"
-    worktrees = sh("git", "-C", clone, "worktree", "list", "--porcelain", check=False)
-    if worktrees.count("worktree ") > 1:
-        return False, "has other worktrees"
-    if sh("git", "-C", clone, "log", "--branches", "--not", "--remotes", "--oneline",
-          check=False):  # fmt: skip
-        return False, "has local commits that are not on the remote"
-    return True, ""
+    """Whether a clone holds no local work; if not, a reason saying why.
+
+    A clone git cannot inspect, such as one with a corrupt index, is kept.
+    """
+    try:
+        reason = find_clone_work(clone)
+    except subprocess.CalledProcessError as exc:
+        return False, f"cannot be inspected: {exc.stderr}"
+    return not reason, reason
 
 
 def delete_unused_managed_clones(state: State) -> None:

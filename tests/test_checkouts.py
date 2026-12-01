@@ -297,10 +297,10 @@ def test_clone_is_disposable_commands(
     clone: Path,
     spy: Callable[[Any, str], Spy],
 ) -> None:
-    """Each check reads git's output, whatever its exit code."""
+    """Each check runs git in the clone and fails on a git error."""
     sh = spy(checkouts, "sh")
     assert clone_is_disposable(clone) == (True, "")
-    check = {"check": False}
+    check: dict[str, bool] = {}
     assert sh.calls == [
         (("git", "-C", clone, *checkouts.STATUS), check),
         (("git", "-C", clone, "stash", "list"), check),
@@ -814,7 +814,7 @@ def test_holds_work_commands(
     spy: Callable[[Any, str], Spy],
     tmp_path: Path,
 ) -> None:
-    """Each check reads git's output in the worktree, whatever its exit code."""
+    """Each check runs git in the worktree and fails on a git error."""
     checkout = prepare_checkout(
         make_repo(),
         config.prompt("update-deps"),
@@ -826,7 +826,7 @@ def test_holds_work_commands(
     assert not checkouts.holds_work(checkout)
     git_in = ("git", "-C", checkout.worktree)
     head = f"refs/heads/{checkout.branch}"
-    check = {"check": False}
+    check: dict[str, bool] = {}
     assert sh.calls == [
         ((*git_in, *checkouts.STATUS), check),
         ((*git_in, "branch", "--show-current"), check),
@@ -894,7 +894,7 @@ def test_a_missing_worktree_checks_only_the_recorded_branches(
     sh = spy(checkouts, "sh")
     assert not checkouts.holds_work(checkout)
     refs = ("git", "-C", clone, "for-each-ref")
-    check = {"check": False}
+    check: dict[str, bool] = {}
     assert sh.calls == [
         (("git", "-C", clone, "stash", "list", "--format=%gs"), check),
         ((*refs, "refs/remotes/origin/never-created"), check),
@@ -933,3 +933,48 @@ def test_a_kept_recovery_checkout_does_not_stop_the_rest_being_removed(
 def test_stashed_on(subject: str, *, stashed: bool) -> None:
     """Stashes count only when made on one of the given branches."""
     assert checkouts.stashed_on(["run", "(no branch)"], subject) is stashed
+
+
+def corrupt_the_index(git_dir: Path) -> None:
+    """Truncate the index, so git status fails with no output."""
+    (git_dir / "index").write_bytes(b"DIRC")
+
+
+def test_a_recovery_checkout_git_cannot_inspect_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A corrupt index hides the worktree's edits, so the checkout is kept."""
+    state = State(managed_clones=[clone])
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        state,
+        clone.parent / "l",
+    )
+    (checkout.worktree / "README.md").write_text("unfinished\n")
+    git_dir = Path(git("-C", checkout.worktree, "rev-parse", "--absolute-git-dir"))
+    corrupt_the_index(git_dir)
+    state.recovery = [checkout]
+    capsys.readouterr()
+
+    cleanup_finished(state)
+
+    assert load_state().recovery == [checkout]
+    assert (checkout.worktree / "README.md").read_text() == "unfinished\n"
+    assert load_state().managed_clones == [clone]
+    out = capsys.readouterr().out
+    assert f"{checkout.worktree}: cannot inspect it, so keeping it: " in out
+    assert "index" in out
+
+
+def test_a_clone_git_cannot_inspect_is_not_disposable(clone: Path) -> None:
+    """A clone whose index is corrupt may hold work, so it is not deleted."""
+    corrupt_the_index(clone / ".git")
+    disposable, reason = clone_is_disposable(clone)
+    assert not disposable
+    assert reason.startswith("cannot be inspected: ")
+    assert "index" in reason
