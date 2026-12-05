@@ -94,11 +94,12 @@ and keep the quality gates intact.
 
 - Require every hosted check to pass, required or not, and, where automatic
   Codex review is enabled, approval of the current head with no unresolved
-  findings. A rerun that fails again is not an explanation. Fix failures,
-  reply to addressed findings, and resolve their threads.
-  Mention the review bot only with the trigger `@codex review`, once after
-  explicitly exhausted review usage refreshes. Leave the PR open if usage
-  is exhausted.
+  findings (an earlier Codex thumbs-up with no findings still counts after a
+  small follow-up push it does not re-review). A rerun that fails again is not
+  an explanation. Fix failures, reply to addressed findings, and resolve their
+  threads. Mention the review bot only with the trigger `@codex review`, once
+  after explicitly exhausted review usage refreshes. Leave the PR open if
+  usage is exhausted.
 
 - Recheck the head, checks, and review threads before squash-merging, then
   verify the merge. Respect branch protections. Update from `main` only for
