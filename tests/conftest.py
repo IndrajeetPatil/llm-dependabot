@@ -1,8 +1,12 @@
 """Fixtures shared by every test: an isolated home, a valid config, fake commands."""
 
+import functools
 import json
 import os
+import shutil
 import sys
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -13,7 +17,17 @@ from llm_dependabot.github import Repo
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Give each parallel mutmut worker its own basetemp to avoid cleanup races."""
+    if os.environ.get("MUTANT_UNDER_TEST", "") and config.option.basetemp is None:
+        basetemp = Path(tempfile.gettempdir()) / f"pytest-mutmut-{os.getpid()}"
+        config.option.basetemp = basetemp
+        config.add_cleanup(
+            functools.partial(shutil.rmtree, basetemp, ignore_errors=True),
+        )
 
 
 @pytest.fixture

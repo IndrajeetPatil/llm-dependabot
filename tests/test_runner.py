@@ -505,6 +505,7 @@ def test_run_agent_stops_an_agent_that_outlasts_its_timeout(
             while not (tmp_path / "ready").exists():
                 if time.monotonic() > deadline:
                     self.kill()
+                    self.__exit__(None, None, None)
                     pytest.fail("agent did not initialise")
                 time.sleep(0.01)
             try:
