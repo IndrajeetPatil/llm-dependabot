@@ -26,6 +26,11 @@ class Checkout(Strict):
     log: Path
     started: dt.datetime
 
+    @property
+    def recorded_branches(self) -> list[str]:
+        """The run's branch and, if the agent switched, the one it finished on."""
+        return sorted({self.branch, self.final_branch or self.branch})
+
 
 class Pending(Checkout):
     """A checkout whose pull request is still open."""

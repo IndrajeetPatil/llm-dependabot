@@ -102,9 +102,11 @@ lookup fails, the worktree and its branches are kept. Interrupted runs are
 also recorded before the agent starts. `make status` lists these recovery
 checkouts and their transcript paths. Cleanup removes a recovery checkout
 that holds no work, such as one from an agent refused by a usage quota before
-it changed anything. It keeps any checkout with uncommitted or untracked
-changes, stashes made on its branches, unpushed commits (including on a
-detached HEAD or a branch the agent switched to), or a branch pushed to
+it changed anything. A checkout whose recorded branch has a pull request on
+GitHub is tracked as pending instead, and removed once that pull request is
+merged or closed. Otherwise, cleanup keeps any checkout with uncommitted or
+untracked changes, stashes made on its branches, unpushed commits (including
+on a detached HEAD or a branch the agent switched to), or a branch pushed to
 `origin`, and retains its managed clone, even if you remove the worktree. A
 checkout that a process still runs in, such as an agent that outlived a killed
 run, or whose worktree outlived its clone, is kept too, as is a checkout or

@@ -19,6 +19,7 @@ from llm_dependabot.checkouts import (
     stale_checkout,
 )
 from llm_dependabot.config import Prompt
+from llm_dependabot.github import PullRequest
 from llm_dependabot.state import Checkout, Pending, State, load_state, save_state
 
 if TYPE_CHECKING:
@@ -819,6 +820,120 @@ def test_a_recovery_checkout_of_a_deleted_clone_is_forgotten(tmp_path: Path) -> 
     )
     cleanup_finished(State(recovery=[checkout]))
     assert load_state().recovery == []
+
+
+def recovery_pr(state: str) -> PullRequest:
+    """Pull request 9 of octo/project, in the given state."""
+    return PullRequest.model_validate({
+        "number": 9,
+        "url": "https://github.com/octo/project/pull/9",
+        "state": state,
+        "createdAt": dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+    })
+
+
+@pytest.fixture
+def recovery(clone: Path, config: Config, make_repo: Callable[..., Repo]) -> Checkout:
+    """A checkout of octo/project, as a run records it before its agent starts."""
+    return prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+
+
+@pytest.mark.parametrize("pr_state", ["OPEN", "MERGED", "CLOSED"])
+def test_a_recovery_checkout_with_a_pull_request_is_tracked_as_pending(
+    clone: Path,
+    recovery: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    pr_state: str,
+) -> None:
+    """An interrupted run's pull request is found, then cleaned up once finished."""
+    push_the_branch(recovery.worktree, clone)
+    recovery.final_branch = "agent/own-branch"
+    asked: list[tuple[str, list[str]]] = []
+
+    def branch_pr(repo: str, branches: list[str]) -> PullRequest:
+        """Find pull request 9 for the checkout's branches."""
+        asked.append((repo, branches))
+        return recovery_pr(pr_state)
+
+    monkeypatch.setattr(checkouts, "branch_pr", branch_pr)
+    monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _number: pr_state)
+    capsys.readouterr()
+
+    cleanup_finished(State(recovery=[recovery]))
+
+    assert asked == [("octo/project", sorted([recovery.branch, "agent/own-branch"]))]
+    tracked = pr_state == "OPEN"
+    pending = Pending(
+        **recovery.model_dump(),
+        pr_number=9,
+        pr_url="https://github.com/octo/project/pull/9",
+    )
+    assert load_state().recovery == []
+    assert load_state().pending == ([pending] if tracked else [])
+    assert recovery.worktree.exists() is tracked
+    out = [line.partition("] ")[2] for line in capsys.readouterr().out.splitlines()]
+    found = (
+        f"{recovery.worktree}: found https://github.com/octo/project/pull/9;"
+        " tracking it like any other"
+    )
+    cleaned = [] if tracked else [f"octo/project#9 is {pr_state.lower()}; cleaning up"]
+    assert out == [found, *cleaned]
+
+
+def test_a_recovery_checkout_without_a_pull_request_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Work with no pull request, or whose lookup fails, stays for recovery."""
+    with_work = [
+        prepare_checkout(make_repo(), prompt, config, State(), clone.parent / "l")
+        for prompt in (config.prompt("update-deps"), config.prompt("simplify-codebase"))
+    ]
+    for checkout in with_work:
+        leave_a_change(checkout.worktree, clone)
+    offline = with_work[0]
+
+    def branch_pr(_repo: str, branches: list[str]) -> PullRequest | None:
+        """Fail for the first checkout and find nothing for the second."""
+        if branches == offline.recorded_branches:
+            raise subprocess.CalledProcessError(1, "gh", stderr="offline")
+        return None
+
+    monkeypatch.setattr(checkouts, "branch_pr", branch_pr)
+    capsys.readouterr()
+    cleanup_finished(State(recovery=with_work))
+    assert load_state().recovery == with_work
+    assert load_state().pending == []
+    out = [line.partition("] ")[2] for line in capsys.readouterr().out.splitlines()]
+    assert out == [f"{offline.worktree}: cannot look up its pull request: offline"]
+
+
+def test_a_recovery_checkout_of_a_deleted_clone_is_not_looked_up(
+    clone: Path,
+    recovery: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worktree that outlived its clone stays, since cleanup cannot remove it."""
+    shutil.rmtree(clone)
+
+    def branch_pr(_repo: str, _branches: list[str]) -> PullRequest:
+        """Fail the test: nothing should be looked up."""
+        raise AssertionError
+
+    monkeypatch.setattr(checkouts, "branch_pr", branch_pr)
+    cleanup_finished(State(recovery=[recovery]))
+    assert load_state().recovery == [recovery]
+    assert load_state().pending == []
 
 
 @pytest.mark.usefixtures("clone")

@@ -6,10 +6,10 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from llm_dependabot.github import FINISHED_PR_STATES, pr_state
+from llm_dependabot.github import FINISHED_PR_STATES, branch_pr, pr_state
 from llm_dependabot.paths import WORKTREE_ROOT
 from llm_dependabot.shell import log, sh
-from llm_dependabot.state import Checkout, save_state
+from llm_dependabot.state import Checkout, Pending, save_state
 
 if TYPE_CHECKING:
     from llm_dependabot.config import Config, Prompt
@@ -118,7 +118,7 @@ def remove_checkout(checkout: Checkout) -> None:
         sh("git", "-C", clone, "worktree", "remove", "--force", checkout.worktree,
            check=False)  # fmt: skip
     sh("git", "-C", clone, "worktree", "prune", check=False)
-    for branch in {checkout.branch, checkout.final_branch or checkout.branch}:
+    for branch in checkout.recorded_branches:
         sh("git", "-C", clone, "branch", "-D", branch, check=False)
 
 
@@ -145,7 +145,7 @@ def find_work(checkout: Checkout) -> bool:
     nothing about the work inside, so it raises rather than reading as empty.
     """
     git = ("git", "-C", checkout.clone)
-    branches = {checkout.branch, checkout.final_branch or checkout.branch}
+    branches = set(checkout.recorded_branches)
     revisions = []
     if checkout.worktree.exists():
         git = ("git", "-C", checkout.worktree)
@@ -219,15 +219,42 @@ def holds_work(checkout: Checkout) -> bool:
         return True
 
 
-def release_empty_recovery(state: State) -> None:
-    """Remove recovery checkouts that hold no work, so they do not pile up."""
+def recovered_pr(checkout: Checkout) -> Pending | None:
+    """The checkout as a pending one, if its recorded branches have a pull request.
+
+    A run interrupted after its agent opened a pull request, but before the
+    runner looked it up, leaves a recovery checkout whose work is already on
+    GitHub. A checkout whose clone is gone stays for manual recovery, since
+    cleanup could not remove its worktree. A failed lookup keeps it, too.
+    """
+    if not checkout.clone.exists():
+        return None
+    try:
+        pr = branch_pr(checkout.repo, checkout.recorded_branches)
+    except subprocess.CalledProcessError as exc:
+        log(f"{checkout.worktree}: cannot look up its pull request: {exc.stderr}")
+        return None
+    if pr is None:
+        return None
+    log(f"{checkout.worktree}: found {pr.url}; tracking it like any other")
+    return Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url)
+
+
+def sort_recovery(state: State) -> None:
+    """Remove recovery checkouts that hold no work, and track any with a PR.
+
+    Removing empty ones keeps them from piling up; tracking those whose pull
+    request exists lets cleanup remove them once it is merged or closed.
+    """
     kept = []
     for checkout in state.recovery:
-        if holds_work(checkout):
+        if not holds_work(checkout):
+            log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
+            remove_checkout(checkout)
+        elif pending := recovered_pr(checkout):
+            state.pending.append(pending)
+        else:
             kept.append(checkout)
-            continue
-        log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
-        remove_checkout(checkout)
     state.recovery = kept
     save_state(state)
 
@@ -282,9 +309,11 @@ def delete_unused_managed_clones(state: State) -> None:
 def cleanup_finished(state: State) -> None:
     """Remove finished and empty checkouts, then unused clones.
 
-    Finished checkouts are those whose pull requests were merged or closed;
-    empty ones are recovery checkouts that hold no work.
+    Finished checkouts are those whose pull requests were merged or closed,
+    including recovery checkouts whose pull requests are found first; empty
+    ones are recovery checkouts that hold no work.
     """
+    sort_recovery(state)
     remaining = []
     for entry in state.pending:
         pr_ref = f"{entry.repo}#{entry.pr_number}"
@@ -301,5 +330,4 @@ def cleanup_finished(state: State) -> None:
             remaining.append(entry)
     state.pending = remaining
     save_state(state)
-    release_empty_recovery(state)
     delete_unused_managed_clones(state)
