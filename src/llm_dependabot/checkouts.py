@@ -4,7 +4,7 @@ import datetime as dt
 import shutil
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from llm_dependabot.github import FINISHED_PR_STATES, branch_pr, pr_state
 from llm_dependabot.paths import WORKTREE_ROOT
@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from llm_dependabot.config import Config, Prompt
     from llm_dependabot.github import Repo
     from llm_dependabot.state import State
+
+
+# Local work must stay; pushed work may be on GitHub as a pull request.
+type Work = Literal["local", "pushed"] | None
 
 
 class SkipRepoError(Exception):
@@ -138,8 +142,11 @@ def stashed_on(branches: list[str], stashes: str) -> bool:
     return any(line.startswith(prefixes) for line in stashes.splitlines())
 
 
-def find_work(checkout: Checkout) -> bool:
-    """Whether a checkout has changes, stashes, unpushed commits, or a pushed branch.
+def find_work(checkout: Checkout) -> Work:
+    """What work a checkout holds, if any.
+
+    Changes, stashes, and unpushed commits are local work. A branch pushed to
+    `origin`, with nothing else, is pushed work, which a pull request may hold.
 
     Every git command must succeed: a failure, such as a corrupt index, says
     nothing about the work inside, so it raises rather than reading as empty.
@@ -150,7 +157,7 @@ def find_work(checkout: Checkout) -> bool:
     if checkout.worktree.exists():
         git = ("git", "-C", checkout.worktree)
         if sh(*git, *STATUS):
-            return True
+            return "local"
         # The agent may have committed on a detached HEAD, or on a branch it
         # switched to before an interruption could record it as final_branch.
         if current := sh(*git, "branch", "--show-current"):
@@ -159,14 +166,16 @@ def find_work(checkout: Checkout) -> bool:
     names = sorted(branches)
     # Stashes are shared by all of a clone's worktrees; keep only the run's.
     if stashed_on([*names, "(no branch)"], sh(*git, "stash", "list", "--format=%gs")):
-        return True
-    if sh(*git, "for-each-ref", *(f"refs/remotes/origin/{b}" for b in names)):
-        return True
+        return "local"
     heads = ("for-each-ref", "--format=%(refname)", *(f"refs/heads/{b}" for b in names))
     revisions += sh(*git, *heads).split()
     unpushed = ("log", "--oneline", *revisions, "--not", "--remotes")
     # Without revisions, git log would fall back to the clone's own HEAD.
-    return bool(revisions and sh(*git, *unpushed))
+    if revisions and sh(*git, *unpushed):
+        return "local"
+    if sh(*git, "for-each-ref", *(f"refs/remotes/origin/{b}" for b in names)):
+        return "pushed"
+    return None
 
 
 def in_use(worktree: Path) -> bool:
@@ -189,18 +198,18 @@ def in_use(worktree: Path) -> bool:
     return any(cwd == root or root in cwd.parents for cwd in cwds)
 
 
-def holds_work(checkout: Checkout) -> bool:
-    """Whether a recovery checkout may hold work, so cleanup must keep it.
+def recovery_work(checkout: Checkout) -> Work:
+    """What work a recovery checkout may hold, so cleanup must keep it.
 
     An agent that fails before changing anything, such as one refused by a
     usage quota, leaves a checkout with nothing to recover. A pushed branch
-    counts as work: its pull request may exist, so the checkout stays listed.
-    A checkout that a process still runs in, or that git cannot inspect, is
-    kept, too.
+    counts as work: its pull request may exist. A checkout that a process
+    still runs in, or that git cannot inspect, holds local work as far as
+    cleanup can tell, as does a worktree that outlived its clone.
     """
     worktree, clone = checkout.worktree.exists(), checkout.clone.exists()
     if not (worktree or clone):
-        return False
+        return None
     # The worktree lives outside its clone, so it may outlive it.
     reason = (
         "its clone is gone"
@@ -211,12 +220,12 @@ def holds_work(checkout: Checkout) -> bool:
     )
     if reason:
         log(f"{checkout.worktree}: {reason}, so keeping it")
-        return True
+        return "local"
     try:
         return find_work(checkout)
     except subprocess.CalledProcessError as exc:
         log(f"{checkout.worktree}: cannot inspect it, so keeping it: {exc.stderr}")
-        return True
+        return "local"
 
 
 def recovered_pr(checkout: Checkout) -> Pending | None:
@@ -224,11 +233,8 @@ def recovered_pr(checkout: Checkout) -> Pending | None:
 
     A run interrupted after its agent opened a pull request, but before the
     runner looked it up, leaves a recovery checkout whose work is already on
-    GitHub. A checkout whose clone is gone stays for manual recovery, since
-    cleanup could not remove its worktree. A failed lookup keeps it, too.
+    GitHub. A failed lookup keeps the checkout for recovery.
     """
-    if not checkout.clone.exists():
-        return None
     try:
         pr = branch_pr(checkout.repo, checkout.recorded_branches)
     except subprocess.CalledProcessError as exc:
@@ -243,15 +249,17 @@ def recovered_pr(checkout: Checkout) -> Pending | None:
 def sort_recovery(state: State) -> None:
     """Remove recovery checkouts that hold no work, and track any with a PR.
 
-    Removing empty ones keeps them from piling up; tracking those whose pull
-    request exists lets cleanup remove them once it is merged or closed.
+    Removing empty ones keeps them from piling up. Tracking those whose only
+    work is a pushed branch with a pull request lets cleanup remove them once
+    it is merged or closed; local work is never put at risk that way.
     """
     kept = []
     for checkout in state.recovery:
-        if not holds_work(checkout):
+        work = recovery_work(checkout)
+        if work is None:
             log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
             remove_checkout(checkout)
-        elif pending := recovered_pr(checkout):
+        elif work == "pushed" and (pending := recovered_pr(checkout)):
             state.pending.append(pending)
         else:
             kept.append(checkout)
