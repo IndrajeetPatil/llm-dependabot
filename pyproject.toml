@@ -184,9 +184,6 @@ runtime-evaluated-base-classes = [
 preview = true
 docstring-code-format = true
 
-[tool.ty.src]
-exclude = [".venv", "build", "dist", "docs"]
-
 [tool.ty.environment]
 # The oldest supported version, so newer-only APIs are flagged; .python-version
 # picks the newer interpreter that development and scheduled runs use.
