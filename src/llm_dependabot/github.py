@@ -10,6 +10,8 @@ from llm_dependabot.config import Strict
 from llm_dependabot.shell import sh, succeeds
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from llm_dependabot.config import Config, PullRequestLabel
 
 FINISHED_PR_STATES = frozenset({"MERGED", "CLOSED"})
@@ -136,15 +138,26 @@ def pr_state(repo: str, number: int) -> str:
     ).state
 
 
+def list_prs(repo: str, *args: str) -> list[PullRequest]:
+    """The repository's pull requests in any state, filtered by gh pr list args."""
+    fields = "number,url,state,createdAt"
+    base = ("pr", "list", "-R", repo, "--state", "all", "--json", fields)
+    return gh_json(list[PullRequest], *base, *args)
+
+
+def branch_pr(repo: str, branches: Iterable[str]) -> PullRequest | None:
+    """The newest pull request from any of the branches, if any."""
+    prs = [pr for branch in branches for pr in list_prs(repo, "--head", branch)]
+    return max(prs, key=lambda p: p.number, default=None)
+
+
 def find_pr(repo: Repo, branch: str, started: dt.datetime) -> PullRequest | None:
     """The pull request a run opened, if any."""
-    fields = "number,url,state,createdAt"
-    base = ["pr", "list", "-R", repo.full_name, "--state", "all", "--json", fields]
-    prs = gh_json(list[PullRequest], *base, "--head", branch)
-    if not prs:
-        # The agent may have pushed to a branch of its own choosing.
-        recent = gh_json(list[PullRequest], *base, "--author", "@me", "--limit", "20")
-        prs = [p for p in recent if p.created_at >= started]
+    if pr := branch_pr(repo.full_name, [branch]):
+        return pr
+    # The agent may have pushed to a branch of its own choosing.
+    recent = list_prs(repo.full_name, "--author", "@me", "--limit", "20")
+    prs = [p for p in recent if p.created_at >= started]
     return max(prs, key=lambda p: p.number, default=None)
 
 

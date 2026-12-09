@@ -78,11 +78,14 @@ Cleanup runs at the end of every run and on its own schedule. Once a pull
 request is merged or closed, its worktree and local branch are removed.
 Recovery checkouts that hold no work (no uncommitted changes, stashes,
 unpushed commits, or pushed branch, and no process running inside) are
-removed the same way. A clone that did
-not exist before the run is then deleted, unless it has uncommitted changes,
-stashes, other worktrees, or unpushed commits, or Git cannot inspect it; it
-is kept and retried at the next cleanup. A scheduled cleanup that finds a run in progress skips that
-turn.
+removed the same way. A recovery checkout whose only work is a pushed
+recorded branch with a pull request, such as one from a run interrupted after
+its agent opened it, is tracked as pending and removed once that pull request
+is merged or closed.
+A clone that did not exist before the run is then deleted, unless it has
+uncommitted changes, stashes, other worktrees, or unpushed commits, or Git
+cannot inspect it; it is kept and retried at the next cleanup. A scheduled
+cleanup that finds a run in progress skips that turn.
 
 ## State
 

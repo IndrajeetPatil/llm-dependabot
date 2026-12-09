@@ -12,6 +12,10 @@ All notable changes to llm-dependabot are recorded here. The format follows
   fail before changing anything, such as on an exhausted usage quota, no
   longer leave worktrees and branches behind.
 
+- Track a recovery checkout as pending once its only work is a pushed
+  recorded branch with a pull request, so a run interrupted after its agent opened one is cleaned up when
+  that pull request is merged or closed, instead of being kept indefinitely.
+
 ## [1.0.0] - 2026-11-26
 
 The first stable release.

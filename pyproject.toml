@@ -89,7 +89,10 @@ testpaths = ["tests"]
 # Every warning, including deprecations from dependencies, fails its test.
 filterwarnings = ["error"]
 # Isolates every test from the real home directory (see tests/conftest.py).
-usefixtures = ["home"]
+usefixtures = [
+  "home",
+  "no_recovered_prs",
+]
 
 [tool.coverage.run]
 branch = true

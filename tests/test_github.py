@@ -12,6 +12,7 @@ from llm_dependabot.config import PullRequestLabel
 from llm_dependabot.github import (
     GitHubRepo,
     add_label,
+    branch_pr,
     find_pr,
     gh_json,
     has_prompt,
@@ -89,6 +90,12 @@ BEFORE: dt.datetime = STARTED - dt.timedelta(minutes=1)
             8,
             id="opened since the run started",
         ),
+        pytest.param(
+            [],
+            [(8, STARTED), (9, STARTED)],
+            9,
+            id="newest opened since the run started",
+        ),
         pytest.param([], [(7, BEFORE)], None, id="only older pull requests"),
         pytest.param([], [], None, id="none at all"),
     ],
@@ -124,6 +131,37 @@ def test_find_pr(
         [*base, "--head", "chore/update-deps"],
         *by_author,
     ]
+
+
+@pytest.mark.parametrize(
+    ("by_branch", "expected"),
+    [
+        pytest.param({"a": [3], "b": [5, 4]}, 5, id="newest across branches"),
+        pytest.param({"a": [], "b": []}, None, id="none"),
+    ],
+)
+def test_branch_pr(
+    commands: FakeCommands,
+    by_branch: dict[str, list[int]],
+    expected: int | None,
+) -> None:
+    """Each branch is listed in turn, and the newest pull request wins."""
+    for branch, numbers in by_branch.items():
+        prs = [pull_request(number, STARTED) for number in numbers]
+        commands.on("gh", f"--head {branch}", stdout=json.dumps(prs))
+    found = branch_pr("octo/project", ["a", "b"])
+    assert (found.number if found else None) == expected
+    base = [
+        "pr",
+        "list",
+        "-R",
+        "octo/project",
+        "--state",
+        "all",
+        "--json",
+        "number,url,state,createdAt",
+    ]
+    assert commands.calls("gh") == [[*base, "--head", "a"], [*base, "--head", "b"]]
 
 
 def listing_entry(name: str, *, default_branch: str | None = "main") -> dict[str, Any]:

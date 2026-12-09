@@ -19,6 +19,7 @@ from llm_dependabot.checkouts import (
     stale_checkout,
 )
 from llm_dependabot.config import Prompt
+from llm_dependabot.github import PullRequest
 from llm_dependabot.state import Checkout, Pending, State, load_state, save_state
 
 if TYPE_CHECKING:
@@ -795,6 +796,9 @@ def test_cleanup_removes_recovery_checkouts_that_hold_no_work(
         else None
     )
     state.recovery = [checkout]
+    pushed = case.act is push_the_branch
+    work = "pushed" if pushed else "local" if case.kept else None
+    assert checkouts.recovery_work(checkout) == work
     capsys.readouterr()
 
     cleanup_finished(state)
@@ -821,8 +825,172 @@ def test_a_recovery_checkout_of_a_deleted_clone_is_forgotten(tmp_path: Path) -> 
     assert load_state().recovery == []
 
 
+def recovery_pr(state: str) -> PullRequest:
+    """Pull request 9 of octo/project, in the given state."""
+    return PullRequest.model_validate({
+        "number": 9,
+        "url": "https://github.com/octo/project/pull/9",
+        "state": state,
+        "createdAt": dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+    })
+
+
+@pytest.fixture
+def recovery(clone: Path, config: Config, make_repo: Callable[..., Repo]) -> Checkout:
+    """A checkout of octo/project, as a run records it before its agent starts."""
+    return prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+
+
+@pytest.mark.parametrize("pr_state", ["OPEN", "MERGED", "CLOSED"])
+def test_a_recovery_checkout_with_a_pull_request_is_tracked_as_pending(
+    clone: Path,
+    recovery: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    pr_state: str,
+) -> None:
+    """An interrupted run's pull request is found, then cleaned up once finished."""
+    push_the_branch(recovery.worktree, clone)
+    recovery.final_branch = "agent/own-branch"
+    asked: list[tuple[str, list[str]]] = []
+
+    def branch_pr(repo: str, branches: list[str]) -> PullRequest:
+        """Find pull request 9 for the checkout's branches."""
+        asked.append((repo, branches))
+        return recovery_pr(pr_state)
+
+    monkeypatch.setattr(checkouts, "branch_pr", branch_pr)
+    monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _number: pr_state)
+    capsys.readouterr()
+
+    cleanup_finished(State(recovery=[recovery]))
+
+    assert asked == [("octo/project", sorted([recovery.branch, "agent/own-branch"]))]
+    tracked = pr_state == "OPEN"
+    pending = Pending(
+        **recovery.model_dump(),
+        pr_number=9,
+        pr_url="https://github.com/octo/project/pull/9",
+    )
+    assert load_state().recovery == []
+    assert load_state().pending == ([pending] if tracked else [])
+    assert recovery.worktree.exists() is tracked
+    out = [line.partition("] ")[2] for line in capsys.readouterr().out.splitlines()]
+    found = (
+        f"{recovery.worktree}: found https://github.com/octo/project/pull/9;"
+        " tracking it like any other"
+    )
+    cleaned = [] if tracked else [f"octo/project#9 is {pr_state.lower()}; cleaning up"]
+    assert out == [found, *cleaned]
+
+
+def test_a_recovery_checkout_without_a_pull_request_is_kept(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A pushed branch with no pull request, or whose lookup fails, stays."""
+    with_work = [
+        prepare_checkout(make_repo(), prompt, config, State(), clone.parent / "l")
+        for prompt in (config.prompt("update-deps"), config.prompt("simplify-codebase"))
+    ]
+    for checkout in with_work:
+        push_the_branch(checkout.worktree, clone)
+    offline = with_work[0]
+
+    def branch_pr(_repo: str, branches: list[str]) -> PullRequest | None:
+        """Fail for the first checkout and find nothing for the second."""
+        if branches == offline.recorded_branches:
+            raise subprocess.CalledProcessError(1, "gh", stderr="offline")
+        return None
+
+    monkeypatch.setattr(checkouts, "branch_pr", branch_pr)
+    capsys.readouterr()
+    cleanup_finished(State(recovery=with_work))
+    assert load_state().recovery == with_work
+    assert load_state().pending == []
+    out = [line.partition("] ")[2] for line in capsys.readouterr().out.splitlines()]
+    assert out == [f"{offline.worktree}: cannot look up its pull request: offline"]
+
+
+def run_an_agent_inside(worktree: Path, _clone: Path, commands: FakeCommands) -> None:
+    """Leave a process running in the worktree, as an agent outliving its run."""
+    commands.rules.clear()
+    commands.on("lsof", stdout=cwd_listing(worktree.resolve()))
+
+
+def leave_a_change_too(worktree: Path, _clone: Path, _commands: FakeCommands) -> None:
+    """Leave an uncommitted change besides the pushed branch."""
+    leave_a_change(worktree, _clone)
+
+
+def commit_without_pushing(
+    worktree: Path,
+    _clone: Path,
+    _commands: FakeCommands,
+) -> None:
+    """Commit after the push, leaving a commit only the worktree holds."""
+    git("-C", worktree, "commit", "--quiet", "--allow-empty", "-m", "agent work")
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        pytest.param(run_an_agent_inside, id="agent still running"),
+        pytest.param(leave_a_change_too, id="uncommitted change"),
+        pytest.param(commit_without_pushing, id="unpushed commit"),
+    ],
+)
+def test_local_work_is_kept_whatever_its_pull_request(
+    clone: Path,
+    recovery: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+    no_processes: FakeCommands,
+    act: Callable[[Path, Path, FakeCommands], None],
+) -> None:
+    """A merged pull request never releases work that only the checkout holds."""
+    push_the_branch(recovery.worktree, clone)
+    act(recovery.worktree, clone, no_processes)
+
+    def branch_pr(_repo: str, _branches: list[str]) -> PullRequest:
+        """Fail the test: local work must not be looked up."""
+        raise AssertionError
+
+    monkeypatch.setattr(checkouts, "branch_pr", branch_pr)
+    cleanup_finished(State(recovery=[recovery]))
+    assert load_state().recovery == [recovery]
+    assert load_state().pending == []
+    assert recovery.worktree.exists()
+
+
+def test_a_recovery_checkout_of_a_deleted_clone_is_not_looked_up(
+    clone: Path,
+    recovery: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worktree that outlived its clone stays, since cleanup cannot remove it."""
+    shutil.rmtree(clone)
+
+    def branch_pr(_repo: str, _branches: list[str]) -> PullRequest:
+        """Fail the test: nothing should be looked up."""
+        raise AssertionError
+
+    monkeypatch.setattr(checkouts, "branch_pr", branch_pr)
+    cleanup_finished(State(recovery=[recovery]))
+    assert load_state().recovery == [recovery]
+    assert load_state().pending == []
+
+
 @pytest.mark.usefixtures("clone")
-def test_holds_work_commands(
+def test_recovery_work_commands(
     config: Config,
     make_repo: Callable[..., Repo],
     spy: Callable[[Any, str], Spy],
@@ -837,7 +1005,7 @@ def test_holds_work_commands(
         tmp_path / "l",
     )
     sh = spy(checkouts, "sh")
-    assert not checkouts.holds_work(checkout)
+    assert checkouts.recovery_work(checkout) is None
     git_in = ("git", "-C", checkout.worktree)
     head = f"refs/heads/{checkout.branch}"
     check: dict[str, bool] = {}
@@ -846,9 +1014,9 @@ def test_holds_work_commands(
         ((*git_in, *checkouts.STATUS), check),
         ((*git_in, "branch", "--show-current"), check),
         ((*git_in, "stash", "list", "--format=%gs"), check),
-        ((*git_in, "for-each-ref", f"refs/remotes/origin/{checkout.branch}"), check),
         ((*git_in, "for-each-ref", "--format=%(refname)", head), check),
         ((*git_in, "log", "--oneline", "HEAD", head, "--not", "--remotes"), check),
+        ((*git_in, "for-each-ref", f"refs/remotes/origin/{checkout.branch}"), check),
     ]
 
 
@@ -907,13 +1075,13 @@ def test_a_missing_worktree_checks_only_the_recorded_branches(
         started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
     )
     sh = spy(checkouts, "sh")
-    assert not checkouts.holds_work(checkout)
+    assert checkouts.recovery_work(checkout) is None
     refs = ("git", "-C", clone, "for-each-ref")
     check: dict[str, bool] = {}
     assert sh.calls == [
         (("git", "-C", clone, "stash", "list", "--format=%gs"), check),
-        ((*refs, "refs/remotes/origin/never-created"), check),
         ((*refs, "--format=%(refname)", "refs/heads/never-created"), check),
+        ((*refs, "refs/remotes/origin/never-created"), check),
     ]
 
 
@@ -974,6 +1142,7 @@ def test_a_recovery_checkout_git_cannot_inspect_is_kept(
     git_dir = Path(git("-C", checkout.worktree, "rev-parse", "--absolute-git-dir"))
     corrupt_the_index(git_dir)
     state.recovery = [checkout]
+    assert checkouts.recovery_work(checkout) == "local"
     capsys.readouterr()
 
     cleanup_finished(state)
@@ -1011,6 +1180,7 @@ def test_a_worktree_that_outlives_its_clone_is_kept(
     )
     (checkout.worktree / "notes.txt").write_text("unfinished\n")
     shutil.rmtree(clone)
+    assert checkouts.recovery_work(checkout) == "local"
     capsys.readouterr()
     cleanup_finished(State(recovery=[checkout]))
     assert load_state().recovery == [checkout]
@@ -1107,6 +1277,7 @@ def test_a_recovery_checkout_a_process_still_uses_is_kept(
     )
     no_processes.rules.clear()
     no_processes.on("lsof", stdout=cwd_listing(checkout.worktree.resolve()))
+    assert checkouts.recovery_work(checkout) == "local"
     capsys.readouterr()
     cleanup_finished(State(recovery=[checkout]))
     assert load_state().recovery == [checkout]
