@@ -25,9 +25,9 @@ Find a simplification opportunity in one of these categories:
    action makes redundant (keeping the workflow rules linked from
    `AGENTS.md`).
 
-2. **A reliable, widely used third-party dependency:** where
-   the `llm_dependabot` package maintains custom code for a solved problem, replace it
-   with a mature dependency only if that clearly reduces risk and complexity
+2. **A reliable, widely used third-party dependency:** where the
+   `llm_dependabot` package maintains custom code for a solved problem, replace
+   it with a mature dependency only if that clearly reduces risk and complexity
    overall. Prefer Rust-backed libraries where available.
 
 Prefer changes that delete code, remove branching, collapse indirection,

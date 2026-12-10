@@ -91,8 +91,8 @@ paper, ink, hairlines, and one accent.
 
 - **Layout:** 1280 × 640 on `bg` with a `border` hairline frame; the sticker
   on the right, and on the left the name in Fraunces (`text`), a short accent
-  rule, the tagline in Hanken Grotesk (`text-muted`), and the documentation site URL
-  in the accent.
+  rule, the tagline in Hanken Grotesk (`text-muted`), and the documentation site
+  URL in the accent.
 - **Source:** `hextools/social-card.R`, which reuses the rendered sticker.
 
 ### Documentation diagrams

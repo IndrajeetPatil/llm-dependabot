@@ -158,7 +158,7 @@ If your account allows only selected actions, allow these:
 
 ```sh
 make hooks-install   # once per clone: install the git hooks
-make check           # lint, format check, type check and coverage, tests, dead code, audit, and build
+make check           # run lint, format, types, coverage, tests, audit, build
 make test            # run the pytest suite and require full coverage
 make mutation-test   # require the tests to kill every mutant of the source
 make audit           # check dependencies for known vulnerabilities and declarations
@@ -172,15 +172,16 @@ make docs            # build the documentation site, failing on any warning
 make docs-serve      # preview the documentation site locally
 ```
 
-The hooks in [`prek.toml`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/prek.toml) run Ruff and ty, lint the workflows
-with actionlint and audit them with zizmor, verify the workflow lockfile,
-scan staged changes with Gitleaks, check commit messages against
-Conventional Commits, tidy whitespace, verify VCS permalinks and hook
-applicability, block direct commits to `main` and submodules, and guard
-against case conflicts, illegal Windows filenames, destroyed symlinks,
-private keys, large files, and merge-conflict markers. CI skips the hooks
-that another workflow already runs or that need local tools. A local
-hook,
+The hooks in [`prek.toml`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/prek.toml)
+run Ruff and ty, lint the workflows with actionlint and audit them with zizmor,
+lint Markdown with rumdl, check spelling with typos, verify the workflow
+lockfile, scan staged changes with Gitleaks, check commit messages against
+Conventional Commits, tidy whitespace, validate YAML, TOML, and JSON, verify
+VCS permalinks and exclude patterns, block direct commits to `main` and
+submodules, and guard against case conflicts, illegal Windows filenames,
+broken or destroyed symlinks, missing shebangs, private keys, large files, and
+merge-conflict markers. CI skips the hooks that another workflow already runs or
+that need local tools. A local hook,
 [`hooks/check_private_names.py`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/hooks/check_private_names.py), fails any
 commit whose files or message name a repository listed in `private.yaml`, or
 that adds `private.yaml` itself.

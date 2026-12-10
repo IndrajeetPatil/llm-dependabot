@@ -25,8 +25,9 @@ is merged or closed.
 | `make install` | Reload the agents after editing the configuration |
 | `make self-update` | Pull merged changes into this checkout and reinstall (see [Setup](setup.md#update-llm-dependabot)) |
 
-Except for `make clean-logs` and `make self-update`, each everyday target wraps the `llm-dependabot`
-CLI, which also works directly (`uv run llm-dependabot --help`).
+Except for `make clean-logs` and `make self-update`, each everyday target wraps
+the `llm-dependabot` CLI, which also works directly
+(`uv run llm-dependabot --help`).
 
 `make run` without `PROMPT` runs what a scheduled run would: every weekly
 prompt, and each monthly prompt that has not yet run in that repository this
@@ -107,10 +108,10 @@ with a pull request on GitHub is tracked as pending instead, and removed once
 that pull request is merged or closed. Otherwise, cleanup keeps any checkout
 with uncommitted or untracked changes, stashes made on its branches, unpushed
 commits (including on a detached HEAD or a branch the agent switched to), or a
-branch pushed to `origin`, and retains its managed clone, even if you remove the worktree. A
-checkout that a process still runs in, such as an agent that outlived a killed
-run, or whose worktree outlived its clone, is kept too, as is a checkout or
-clone that Git cannot inspect, such as one with a corrupt index.
+branch pushed to `origin`, and retains its managed clone, even if you remove
+the worktree. A checkout that a process still runs in, such as an agent that
+outlived a killed run, or whose worktree outlived its clone, is kept too, as is
+a checkout or clone that Git cannot inspect, such as one with a corrupt index.
 
 1. Inspect the transcript and worktree, and check GitHub for a pull request.
    Push or copy any useful work before removing anything.

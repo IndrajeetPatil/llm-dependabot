@@ -5,13 +5,9 @@ default_stages = ["pre-commit"]
 # `prek update` records each hook's commit SHA with a `# frozen: vX.Y.Z` tag.
 [update]
 freeze = true
-cooldown_days = 0
 
 [[repos]]
 repo = "meta"
-
-[[repos.hooks]]
-id = "check-hooks-apply"
 
 [[repos.hooks]]
 id = "check-useless-excludes"
@@ -44,28 +40,31 @@ id = "zizmor"
 args = ["--pedantic"]
 
 [[repos]]
+repo = "https://github.com/rvben/rumdl-pre-commit"
+rev = "0bed07a4161aeba394138efd3aa7ff0eb1e21e99" # frozen: v0.4.1
+
+[[repos.hooks]]
+id = "rumdl-check"
+
+[[repos]]
+repo = "https://github.com/crate-ci/typos"
+rev = "530a344fe896d73d3051f14d9985d10463c95fba" # frozen: v1.53.0
+
+[[repos.hooks]]
+id = "typos"
+args = ["--force-exclude"]
+
+[[repos]]
 repo = "https://github.com/compilerla/conventional-pre-commit"
 rev = "33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8" # frozen: v4.5.0
 
-# The same types and strict mode as conventional-commits.yml; strict mode
-# also rejects fixup! and merge commit messages.
+# Strict mode also rejects fixup! and merge commit messages.
 [[repos.hooks]]
 id = "conventional-pre-commit"
 stages = ["commit-msg"]
 args = [
   "--strict",
   "--verbose",
-  "build",
-  "chore",
-  "ci",
-  "docs",
-  "feat",
-  "fix",
-  "perf",
-  "refactor",
-  "revert",
-  "style",
-  "test",
 ]
 
 [[repos]]
@@ -94,13 +93,6 @@ language = "system"
 files = "^\\.github/workflows/"
 pass_filenames = false
 
-[[repos.hooks]]
-id = "forbid-submodules"
-name = "forbid submodules"
-entry = "submodules are not allowed in this repository:"
-language = "fail"
-types = ["directory"]
-
 # Keep private repository names out of files and commit messages.
 [[repos.hooks]]
 id = "private-names"
@@ -125,11 +117,34 @@ id = "check-yaml"
 id = "check-toml"
 
 [[repos.hooks]]
+id = "check-json"
+
+[[repos.hooks]]
 id = "check-merge-conflict"
 
 [[repos.hooks]]
+id = "check-case-conflict"
+
+[[repos.hooks]]
+id = "check-shebang-scripts-are-executable"
+
+[[repos.hooks]]
+id = "check-executables-have-shebangs"
+
+[[repos.hooks]]
+id = "check-symlinks"
+
+[[repos.hooks]]
+id = "destroyed-symlinks"
+
+[[repos.hooks]]
+id = "check-illegal-windows-names"
+
+[[repos.hooks]]
 id = "mixed-line-ending"
-args = ["--fix=lf"]
+
+[[repos.hooks]]
+id = "fix-byte-order-marker"
 
 [[repos.hooks]]
 id = "check-added-large-files"
@@ -139,26 +154,10 @@ args = ["--enforce-all"]
 id = "detect-private-key"
 
 [[repos.hooks]]
-id = "fix-byte-order-marker"
-
-[[repos.hooks]]
-id = "check-case-conflict"
-
-[[repos.hooks]]
-id = "check-illegal-windows-names"
-
-[[repos.hooks]]
-id = "destroyed-symlinks"
-
-[[repos.hooks]]
-id = "check-executables-have-shebangs"
-
-[[repos.hooks]]
-id = "check-shebang-scripts-are-executable"
-
-[[repos.hooks]]
 id = "check-vcs-permalinks"
 
 [[repos.hooks]]
+id = "forbid-new-submodules"
+
+[[repos.hooks]]
 id = "no-commit-to-branch"
-args = ["--branch=main"]

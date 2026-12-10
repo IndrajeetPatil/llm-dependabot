@@ -31,9 +31,9 @@ Follow `AGENTS.md` throughout, including the linked workflow rules.
 
 2. Ensure that the minimum versions in `pyproject.toml` match the newly
    locked versions, and that the dependencies and dependency groups there
-   remain alphabetically sorted. Keep the PyYAML minimum in `hooks/check_private_names.py` equal to
-   the one in `pyproject.toml`. After editing `pyproject.toml`, run `uv lock`
-   so the lockfile matches it.
+   remain alphabetically sorted. Keep the PyYAML minimum in
+   `hooks/check_private_names.py` equal to the one in `pyproject.toml`. After
+   editing `pyproject.toml`, run `uv lock` so the lockfile matches it.
 
 3. Keep `.python-version`, which development and scheduled runs use, on
    the latest stable CPython release, and the supported floor one minor
