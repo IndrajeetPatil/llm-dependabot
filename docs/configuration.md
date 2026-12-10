@@ -1,8 +1,8 @@
 # Configuration
 
-Two YAML files sit at the root of the repository, and every command reads both. Both are
-validated strictly on load: unknown keys are rejected and values are never
-converted between types, so a typo fails with a clear message instead of a
+Two YAML files sit at the root of the repository, and every command reads both.
+Both are validated strictly on load: unknown keys are rejected and values are
+never converted between types, so a typo fails with a clear message instead of a
 silent misconfiguration. Quote times (`"11:00"`): YAML reads an unquoted
 `9:00` as the number 540, which fails validation.
 

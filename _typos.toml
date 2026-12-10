@@ -1,0 +1,5 @@
+# typos spell-checker configuration: https://github.com/crate-ci/typos
+
+[default.extend-words]
+# Split UTF-8 escape in "café" test fixture in tests/test_dashboard.py.
+caf = "caf"

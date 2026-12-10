@@ -208,3 +208,11 @@ known_first_party = ["llm_dependabot"]
 
 [tool.unref]
 show-transitive = true
+
+[tool.rumdl.per-file-ignores]
+"DESIGN.md" = ["MD025"]
+"README.md" = ["MD013", "MD033"]
+"docs/changelog.md" = ["MD041"]
+"docs/images/README.md" = ["MD013"]
+"docs/index.md" = ["MD041"]
+"docs/setup.md" = ["MD033"]

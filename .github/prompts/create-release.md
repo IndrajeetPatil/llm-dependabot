@@ -49,8 +49,8 @@ published to PyPI: do not run `uv publish` or upload the built distributions.
    code scanning is not set up, the first returns a 404 with "no analysis
    found" (add `-i` to see it), which `gh` misreports as a missing
    `admin:repo_hook` scope; that means there is nothing to check, so do not
-   request more scopes. Fix legitimate findings first; dismiss an alert only when the
-   repository proves the dismissal reason.
+   request more scopes. Fix legitimate findings first; dismiss an alert only
+   when the repository proves the dismissal reason.
 
 7. Run `make check`, `make hooks`, and `make docs`, and confirm that the
    built files in `dist/` carry the new version.
@@ -69,7 +69,8 @@ published to PyPI: do not run `uv publish` or upload the built distributions.
    outside the repository, and create the release at that commit:
 
    ```sh
-   gh release create x.y.z --target <merge-commit> --title "llm-dependabot x.y.z" --notes-file <notes-file>
+   gh release create x.y.z --target <merge-commit> \
+     --title "llm-dependabot x.y.z" --notes-file <notes-file>
    ```
 
 3. Verify with `gh release view x.y.z` that the tag points at the merge

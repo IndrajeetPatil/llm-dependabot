@@ -34,22 +34,22 @@ You can create your own maintenance repository from the template or fork it:
 - **Create from template (recommended):** creates a standalone repository
   with a clean git history:
 
-  ```sh
-  gh repo create my-dependabot --template IndrajeetPatil/llm-dependabot --clone
-  cd my-dependabot
-  ```
+    ```sh
+    gh repo create my-dependabot --template IndrajeetPatil/llm-dependabot --clone
+    cd my-dependabot
+    ```
 
-  You can also click **Use this template › Create a new repository** on GitHub.
+    You can also click **Use this template › Create a new repository** on GitHub.
 
 - **Fork:** creates a fork tracking this repository:
 
-  ```sh
-  gh repo fork IndrajeetPatil/llm-dependabot --clone
-  cd llm-dependabot
-  ```
+    ```sh
+    gh repo fork IndrajeetPatil/llm-dependabot --clone
+    cd llm-dependabot
+    ```
 
-  Forking makes it straightforward to pull upstream enhancements and template
-  fixes in the future.
+    Forking makes it straightforward to pull upstream enhancements and template
+    fixes in the future.
 
 Either way, the copy brings along files specific to this repository, such as
 its documentation site and CI guards; see
@@ -287,46 +287,46 @@ permissions, and repository discoveries are working as expected:
 
 1. **Check the schedule:**
 
-   ```sh
-   make status
-   ```
+    ```sh
+    make status
+    ```
 
-   Shows whether each group's `launchd` agent is loaded, the prompt cadences,
-   and pending pull requests. Setup has already confirmed Full Disk Access.
+    Shows whether each group's `launchd` agent is loaded, the prompt cadences,
+    and pending pull requests. Setup has already confirmed Full Disk Access.
 
 2. **Verify repository and prompt discovery:**
 
-   ```sh
-   make list
-   ```
+    ```sh
+    make list
+    ```
 
-   Lists all participating repositories grouped by ecosystem alongside their
-   detected prompts. If a repository is missing, confirm that its prompt file is
-   committed to its default branch and that private repositories are listed in
-   `private.yaml`.
+    Lists all participating repositories grouped by ecosystem alongside their
+    detected prompts. If a repository is missing, confirm that its prompt file is
+    committed to its default branch and that private repositories are listed in
+    `private.yaml`.
 
 3. **Dry-run an ecosystem group:**
 
-   ```sh
-   make dry-run GROUP=python
-   ```
+    ```sh
+    make dry-run GROUP=python
+    ```
 
-   Previews which repositories and prompts are due to run without invoking the
-   agent or modifying any files. Use any group name from `config.yaml`.
+    Previews which repositories and prompts are due to run without invoking the
+    agent or modifying any files. Use any group name from `config.yaml`.
 
 4. **Test a single repository run:**
 
-   ```sh
-   make run GROUP=python REPO=my-project PROMPT=update-deps
-   ```
+    ```sh
+    make run GROUP=python REPO=my-project PROMPT=update-deps
+    ```
 
-   Executes an end-to-end test on one repository. Watch the agent create an
-   isolated worktree, execute the prompt, run the repository's quality gate,
-   and open a pull request on GitHub.
+    Executes an end-to-end test on one repository. Watch the agent create an
+    isolated worktree, execute the prompt, run the repository's quality gate,
+    and open a pull request on GitHub.
 
-   > [!WARNING]
-   > This is a real run: the agent works unattended and opens a real pull
-   > request. Try it first on a repository where that is harmless.
+    > [!WARNING]
+    > This is a real run: the agent works unattended and opens a real pull
+    > request. Try it first on a repository where that is harmless.
 
 ## After editing the configuration
 
