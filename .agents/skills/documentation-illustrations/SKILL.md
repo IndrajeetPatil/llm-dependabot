@@ -15,13 +15,15 @@ for external references or prompts.
 
 - **Design rules:** read the documentation-illustration section and the colour
   and typography tokens in `DESIGN.md`.
+
 - **Visual references:** open existing raster figures in `docs/images/` (other
   than the hex sticker) and match the one closest to the new subject.
+
 - **Prior prompts:** reuse the structure of prompts recorded in
   `docs/images/README.md` and the adjacent `.prompt.txt` files.
-- **Facts:** the guide the figure illustrates is the only source of labels,
-  components, values, and flows. For how a run works, that is
-  `docs/architecture.md`.
+
+- **Facts:** the guide the figure illustrates (such as `docs/architecture.md`)
+  is the only source of labels, components, values, and flows.
 
 ## When to illustrate
 
@@ -43,62 +45,57 @@ time rather than copying them from an older prompt:
 | The path being explained (sparingly) | `accent` |
 | Failures and denials | `chip-rust` |
 
-- Landscape 3:2, with a large Fraunces-like serif title and headings and
-  Hanken-like sans labels.
-- Horizontal bands separated by hairlines, each with a heading and a one-line
-  muted summary on the left and its flow on the right.
-- Flat outline icons in ink; service marks (such as GitHub or Apple) only where
-  they identify a real actor, kept accurate and secondary to the labels.
-- Thin orthogonal arrows; branches split cleanly and never cross.
-- None of: shadows, gradients, texture, 3D, cards, emoji, decorative footers,
-  ordinal numbering, invented statistics, hostnames, credentials, private
-  repository names, or account values.
+- Use landscape 3:2 framing with horizontal bands separated by hairlines, each
+  with a heading and one-line muted summary on the left and its flow on the
+  right.
+
+- Draw flat outline icons in ink; use service marks (such as GitHub or Apple)
+  only where they identify a real actor, kept accurate and secondary to the
+  labels.
+
+- Route thin orthogonal arrows so branches split cleanly and never cross.
+
+- Exclude hostnames, credentials, private repository names, and account
+  values (in addition to the decorative prohibitions in `DESIGN.md`).
 
 ## Prompt template
 
 Fill every bracket from the guide and `DESIGN.md`; drop lines that do not
-apply.
+apply:
 
 ```text
 Use case: infographic-diagram. Asset type: documentation diagram for
 llm-dependabot, a macOS tool that runs an AI coding agent on a schedule to
 update dependencies and simplify code. Landscape 3:2, flat canvas [bg], ink
 [text], muted ink [text-muted], fine hairlines [border], sparse accent [accent]
-for [the path being explained], muted rust [chip-rust] only for [failures]. Fraunces-like
-serif title and band headings, Hanken-like sans labels, generous whitespace,
-outline icons, thin orthogonal arrows. No shadows, gradients, texture, 3D,
-cards, emoji, ordinal numbering, or invented values. Title exactly '[title]'.
-Band '[heading]' with summary '[summary]': '[node]' → '[node]' → '[node]';
-under '[node]', note '[label]'. [Repeat per band.] [Branches and boundaries
-that must stay distinct.] Use the exact wording given; verify arrow directions
-and spelling.
+for [the path being explained], muted rust [chip-rust] only for [failures].
+Fraunces-like serif title and band headings, Hanken-like sans labels, generous
+whitespace, outline icons, thin orthogonal arrows. No shadows, gradients,
+texture, 3D, cards, emoji, ordinal numbering, or invented values. Title exactly
+'[title]'. Band '[heading]' with summary '[summary]': '[node]' → '[node]' →
+'[node]'; under '[node]', note '[label]'. [Repeat per band.] [Branches and
+boundaries that must stay distinct.] Use the exact wording given; verify arrow
+directions and spelling.
 ```
 
 For a follow-up edit, state what to preserve (every element, position, arrow,
-icon, colour, and other label) and the single change to make, then fold the
-change into the stored prompt in place and remove any superseded prompt text or
-edit history.
+icon, colour, and other label) and the single change to make.
 
 ## Check the result
 
-- View the image at documentation width. Verify every label, arrow direction,
-  branch, and boundary against the guide; regenerate or edit if text is
-  misspelled, icons mislead, labels are cramped, or the hierarchy departs from
-  the references.
-- Keep caveats and detail in the Markdown; the image summarises, it does not
-  replace searchable text.
+View the image at documentation width and verify every label, arrow direction,
+branch, and boundary against the guide. Regenerate or edit if text is
+misspelled, icons mislead, labels are cramped, or the hierarchy departs from
+the references.
 
 ## Asset and documentation
 
-- Use the agent's image generation tool. Without one, draw simple diagrams as
+- Use the agent's image generation tool; without one, draw simple diagrams as
   hand-written SVG using the same tokens, or stop and ask.
 
 - Save raster output as WebP in `docs/images/` with a kebab-case name, and
   embed it with alt text that states what the diagram shows.
 
 - Record one current prompt per figure in `docs/images/README.md` and the
-  adjacent `.prompt.txt` files, updating it in place to reflect the shipped
-  illustration rather than retaining separate edit prompts or history, so the
-  next figure can start from it.
-
-- Change `DESIGN.md` only when the illustration rules change.
+  adjacent `.prompt.txt` file, folding edits in place rather than retaining
+  superseded prompt text or edit history.
