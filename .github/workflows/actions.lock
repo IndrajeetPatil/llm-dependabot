@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/conventional-commits.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d'
+        - 'j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2'
     '.github/workflows/docs.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346'
