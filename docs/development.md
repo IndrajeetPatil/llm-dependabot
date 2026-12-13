@@ -91,7 +91,7 @@ they are not cached between runs:
 | --- | --- | --- |
 | `qa.yml` | `make check`, and `make test` on the minimum Python in `requires-python` | Pull requests |
 | `mutation-test.yml` | `make mutation-test` | Pull requests that change the source, tests, or their tooling |
-| `prek.yml` | The prek hooks other than Ruff and ty | Pull requests |
+| `prek.yml` | Every pre-commit hook in `prek.toml`, with no `SKIP` list | Pull requests |
 | `security.yml` | Gitleaks over the full history and zizmor over the workflows | Pull requests |
 | `conventional-commits.yml` | Commit messages and the pull-request title | Pull requests |
 | `link-check.yml` | lychee over every link | Pull requests |
@@ -182,8 +182,9 @@ Conventional Commits, tidy whitespace, validate YAML, TOML, and JSON, verify
 VCS permalinks and exclude patterns, block direct commits to `main` and
 submodules, and guard against case conflicts, illegal Windows filenames,
 broken or destroyed symlinks, missing shebangs, private keys, large files, and
-merge-conflict markers. CI skips the hooks that another workflow already runs or
-that need local tools. A local hook,
+merge-conflict markers. CI runs every pre-commit hook in `prek.toml` with no
+`SKIP` list, installing the pinned `gh-actions-lock` extension when it is
+missing. A local hook,
 [`hooks/check_private_names.py`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/hooks/check_private_names.py), fails any
 commit whose files or message name a repository listed in `private.yaml`, or
 that adds `private.yaml` itself.

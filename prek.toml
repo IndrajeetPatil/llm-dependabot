@@ -84,7 +84,7 @@ id = "ty"
 [[repos]]
 repo = "local"
 
-# Needs the gh-actions-lock extension, so CI skips it.
+# Installs the pinned `gh actions-lock` extension when it is missing.
 [[repos.hooks]]
 id = "actions-lock-verify"
 name = "actions.lock matches workflow dependencies"
