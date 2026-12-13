@@ -89,7 +89,7 @@ mistake, fix it alongside the code.
 ## Pull requests
 
 - Use Conventional Commits (`type(scope): description`, lowercase imperative)
-  with the types in `.github/workflows/conventional-commits.yml` for commits
+  with the `conventional-pre-commit` hook in `prek.toml` for commits
   and PR titles. Open ready-for-review PRs with `gh pr create`, keep metadata
   current, and omit agent attribution.
 

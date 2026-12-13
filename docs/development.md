@@ -141,9 +141,11 @@ this template inherit them.
   on demand. Keep Python and dependency setup in uv. Keep tools with
   dedicated actions or prek hooks on those integrations.
 
-- Keep zizmor's version, conventional-pre-commit's version, and the
-  allowed commit types in sync between the workflows and `prek.toml`.
-  Update the workflow table and permitted action list here when they change.
+- Keep zizmor's version in sync between the workflows and `prek.toml`.
+  `conventional-commits.yml` delegates to `prek.toml`'s
+  `conventional-pre-commit` hook directly, so hook revisions and allowed types
+  live in one place. Update the workflow table and permitted action list here
+  when they change.
 
 If your account allows only selected actions, allow these:
 
