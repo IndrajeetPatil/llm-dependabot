@@ -20,7 +20,7 @@ description: Update dependencies, workflow actions, and CI tools, and ensure the
 | gh-actions-lock | `ACTIONS_LOCK_VERSION` in the `Makefile` | The latest `github/gh-actions-lock` release |
 | Gitleaks | `GITLEAKS_VERSION` and `GITLEAKS_SHA256` in `security.yml` | The latest `gitleaks/gitleaks` release archive |
 | zizmor | `version` in `security.yml` (`zizmor-action`) | The `zizmor-pre-commit` rev in `prek.toml` |
-| conventional-pre-commit | `uvx --from conventional-pre-commit==…` in `conventional-commits.yml` | The `conventional-pre-commit` rev and commit types in `prek.toml` |
+| conventional-pre-commit | `prek run conventional-pre-commit` in `conventional-commits.yml` | The `conventional-pre-commit` rev and commit types in `prek.toml` |
 
 ## Python, hooks, and prek
 

@@ -22,11 +22,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # The private-names hook is a uv script.
+      # The private-names hook is a uv script, and ty checks imports in the locked venv.
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
+
+      - name: Install project dependencies
+        run: uv sync --locked
 
       # A hook that rewrites a file fails the step.
       - name: Run prek hooks
@@ -35,9 +38,5 @@ jobs:
           prek-version: latest-known
           extra-args: --all-files --stage pre-commit
         env:
-          # qa.yml already runs ruff and ty through `make check`, and
-          # security.yml scans the complete history with Gitleaks and audits
-          # the workflows with zizmor. The lock check needs the gh-actions-lock
-          # extension. no-commit-to-branch guards local commits only, so CI
-          # never fails on main if this workflow gains a push trigger.
-          SKIP: ruff-check,ruff-format,ty,gitleaks,zizmor,actions-lock-verify,no-commit-to-branch
+          # Read-only token for hooks that call gh, such as actions.lock checks.
+          GH_TOKEN: ${{ github.token }}
