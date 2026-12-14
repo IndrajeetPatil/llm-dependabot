@@ -363,13 +363,43 @@ def test_cleanup_removes_finished_pull_requests_and_their_managed_clones(
 
     cleanup_finished(state)
     assert [entry.pr_number for entry in load_state().pending] == [1]
+    assert checkout.worktree.exists()  # pull request 1 still needs it
     assert clone.exists()  # pull request 1 still needs it
 
     states[1] = "CLOSED"
     cleanup_finished(state)
     assert load_state().pending == []
     assert load_state().managed_clones == []
+    assert not checkout.worktree.exists()
     assert not clone.exists()
+
+
+@pytest.mark.usefixtures("clone")
+def test_cleanup_removes_a_shared_worktree_once_when_all_prs_finish(
+    config: Config,
+    make_repo: Callable[..., Repo],
+    monkeypatch: pytest.MonkeyPatch,
+    spy: Callable[[Any, str], Spy],
+    tmp_path: Path,
+) -> None:
+    """When every PR sharing a worktree finishes together, it is removed once."""
+    state = State()
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        state,
+        tmp_path / "l",
+    )
+    state.pending = [
+        Pending(**checkout.model_dump(), pr_number=number, pr_url=f"u/{number}")
+        for number in (1, 2)
+    ]
+    monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _number: "MERGED")
+    removed = spy(checkouts, "remove_checkout")
+    cleanup_finished(state)
+    assert len(removed.calls) == 1
+    assert not checkout.worktree.exists()
 
 
 def test_a_missing_clone_is_cloned_and_managed(
@@ -450,6 +480,7 @@ def test_cleanup_goes_through_every_entry(
         for number in (1, 2)
     ]
     entries[0].clone = in_use
+    entries[0].worktree = in_use / "wt"
     asked: list[tuple[str, int]] = []
 
     def pr_state(repo: str, number: int) -> str:
@@ -654,7 +685,7 @@ def test_a_failed_final_lookup_preserves_agent_work_and_its_managed_clone(
         raise subprocess.CalledProcessError(1, "gh", stderr="offline")
 
     monkeypatch.setattr(runner, "run_agent", agent)
-    monkeypatch.setattr(runner, "find_pr", offline)
+    monkeypatch.setattr(runner, "find_prs", offline)
     prompt = Prompt(name="p", path="README.md", cadence="monthly")
     repo = make_repo()
     assert runner.run_plan(config, "python", [(repo, prompt)]) == ["project p: failed"]

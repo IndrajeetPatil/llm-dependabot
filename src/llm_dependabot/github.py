@@ -151,14 +151,17 @@ def branch_pr(repo: str, branches: Iterable[str]) -> PullRequest | None:
     return max(prs, key=lambda p: p.number, default=None)
 
 
-def find_pr(repo: Repo, branch: str, started: dt.datetime) -> PullRequest | None:
-    """The pull request a run opened, if any."""
-    if pr := branch_pr(repo.full_name, [branch]):
-        return pr
-    # The agent may have pushed to a branch of its own choosing.
+def find_prs(repo: Repo, branch: str, started: dt.datetime) -> list[PullRequest]:
+    """Every pull request a run opened, on `branch` or since `started`."""
+    on_branch = list_prs(repo.full_name, "--head", branch)
+    # The agent may have pushed to branches of its own choosing, or opened
+    # more than one pull request from separate branches.
     recent = list_prs(repo.full_name, "--author", "@me", "--limit", "20")
-    prs = [p for p in recent if p.created_at >= started]
-    return max(prs, key=lambda p: p.number, default=None)
+    by_number = {
+        pr.number: pr
+        for pr in [*on_branch, *(p for p in recent if p.created_at >= started)]
+    }
+    return [by_number[number] for number in sorted(by_number)]
 
 
 def add_label(repo: Repo, number: int, label: PullRequestLabel) -> None:

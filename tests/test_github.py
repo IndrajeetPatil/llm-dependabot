@@ -13,7 +13,7 @@ from llm_dependabot.github import (
     GitHubRepo,
     add_label,
     branch_pr,
-    find_pr,
+    find_prs,
     gh_json,
     has_prompt,
     owned_repos,
@@ -81,41 +81,41 @@ BEFORE: dt.datetime = STARTED - dt.timedelta(minutes=1)
         pytest.param(
             [(3, STARTED), (5, STARTED)],
             [],
-            5,
-            id="newest on the run branch",
+            [3, 5],
+            id="all on the run branch",
         ),
         pytest.param(
             [],
             [(7, BEFORE), (8, STARTED)],
-            8,
+            [8],
             id="opened since the run started",
         ),
         pytest.param(
-            [],
-            [(8, STARTED), (9, STARTED)],
-            9,
-            id="newest opened since the run started",
+            [(5, STARTED)],
+            [(8, STARTED), (5, STARTED), (9, STARTED)],
+            [5, 8, 9],
+            id="deduplicated and sorted across branches",
         ),
-        pytest.param([], [(7, BEFORE)], None, id="only older pull requests"),
-        pytest.param([], [], None, id="none at all"),
+        pytest.param([], [(7, BEFORE)], [], id="only older pull requests"),
+        pytest.param([], [], [], id="none at all"),
     ],
 )
-def test_find_pr(
+def test_find_prs(
     commands: FakeCommands,
     make_repo: Callable[..., Repo],
     by_head: list[tuple[int, dt.datetime]],
     recent: list[tuple[int, dt.datetime]],
-    expected: int | None,
+    expected: list[int],
 ) -> None:
-    """The run branch's newest pull request, else one opened since the run started."""
+    """Every pull request on the run branch or opened since the run started."""
     commands.on("gh", "--head", stdout=json.dumps(list(starmap(pull_request, by_head))))
     commands.on(
         "gh",
         "--author",
         stdout=json.dumps(list(starmap(pull_request, recent))),
     )
-    found = find_pr(make_repo(), "chore/update-deps", STARTED)
-    assert (found.number if found else None) == expected
+    found = find_prs(make_repo(), "chore/update-deps", STARTED)
+    assert [pr.number for pr in found] == expected
     base = [
         "pr",
         "list",
@@ -126,10 +126,9 @@ def test_find_pr(
         "--json",
         "number,url,state,createdAt",
     ]
-    by_author = [[*base, "--author", "@me", "--limit", "20"]] if not by_head else []
     assert commands.calls("gh") == [
         [*base, "--head", "chore/update-deps"],
-        *by_author,
+        [*base, "--author", "@me", "--limit", "20"],
     ]
 
 

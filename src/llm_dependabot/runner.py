@@ -16,7 +16,7 @@ from llm_dependabot.checkouts import (
     prepare_checkout,
     remove_checkout,
 )
-from llm_dependabot.github import add_label, find_pr
+from llm_dependabot.github import add_label, find_prs
 from llm_dependabot.paths import LOCK_FILE, LOG_DIR
 from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Pending, load_state, save_state
@@ -134,11 +134,12 @@ def labelling_early(
     pr_label: PullRequestLabel | None,
     label: str,
 ) -> Generator[set[int]]:
-    """While the agent works, label its pull request as soon as one exists.
+    """While the agent works, label its pull requests as soon as each exists.
 
-    Agents often keep working for hours after opening the pull request, for
-    example while they wait for CI and review. Yields the numbers of the pull
-    requests labelled so far, so the check after the agent exits can skip them.
+    Agents often keep working for hours after opening a pull request, for
+    example while they wait for CI and review, or open several pull requests in
+    one run. Yields the numbers of the pull requests labelled so far, so the
+    check after the agent exits can skip them.
     """
     labelled: set[int] = set()
     if pr_label is None:
@@ -149,14 +150,14 @@ def labelling_early(
     def watch(pr_label: PullRequestLabel) -> None:
         while not stop.wait(LABEL_POLL_SECONDS):
             try:
-                pr = find_pr(repo, current_branch(checkout), checkout.started)
+                prs = find_prs(repo, current_branch(checkout), checkout.started)
             except Exception as exc:  # ruff: ignore[blind-except] (retry at the next poll)
                 log(f"{label}: cannot look for the pull request yet: {exc}")
                 continue
-            if pr is not None and label_pr(repo, pr, pr_label, label):
-                labelled.add(pr.number)
-                log(f"{label}: labelled {pr.url}")
-                return
+            for pr in prs:
+                if pr.number not in labelled and label_pr(repo, pr, pr_label, label):
+                    labelled.add(pr.number)
+                    log(f"{label}: labelled {pr.url}")
 
     watcher = threading.Thread(target=watch, args=(pr_label,), daemon=True)
     watcher.start()
@@ -173,8 +174,8 @@ def agent_pass(
     prompt: Prompt,
     config: Config,
     label: str,
-) -> tuple[int, PullRequest | None, set[int]]:
-    """Run the agent in a prepared checkout, then find the pull request it opened.
+) -> tuple[int, list[PullRequest], set[int]]:
+    """Run the agent in a prepared checkout, then find the pull requests it opened.
 
     Also returns the pull requests labelled while the agent ran.
     """
@@ -191,8 +192,8 @@ def agent_pass(
         )
     log(f"{label}: agent exited with code {code}")
     checkout.final_branch = current_branch(checkout)
-    pr = find_pr(repo, checkout.final_branch, checkout.started)
-    return code, pr, labelled
+    prs = find_prs(repo, checkout.final_branch, checkout.started)
+    return code, prs, labelled
 
 
 def process_repo(
@@ -211,13 +212,13 @@ def process_repo(
     state.recovery.append(checkout)
     save_state(state)
     try:
-        code, pr, labelled = agent_pass(checkout, repo, prompt, config, label)
+        code, prs, labelled = agent_pass(checkout, repo, prompt, config, label)
     except Exception:
         save_state(state)
         log(f"{label}: retaining {checkout.worktree} for recovery (see `status`)")
         raise
 
-    if pr is None:
+    if not prs:
         if code != 0:
             save_state(state)
             msg = (
@@ -231,18 +232,23 @@ def process_repo(
         save_state(state)
         return f"{label}: no PR (exit {code})"
 
-    log(f"{label}: {pr.state.lower()} pull request {pr.url}")
-    state.pending.append(
-        Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url),
-    )
+    for pr in prs:
+        log(f"{label}: {pr.state.lower()} pull request {pr.url}")
+        state.pending.append(
+            Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url),
+        )
     state.recovery.remove(checkout)
     save_state(state)
-    if config.label is not None and pr.number not in labelled:
-        label_pr(repo, pr, config.label, label)
+    if config.label is not None:
+        for pr in prs:
+            if pr.number not in labelled:
+                label_pr(repo, pr, config.label, label)
     if code != 0:
-        msg = f"agent exited with code {code}; tracking {pr.url} for cleanup"
+        urls = ", ".join(pr.url for pr in prs)
+        msg = f"agent exited with code {code}; tracking {urls} for cleanup"
         raise RuntimeError(msg)
-    return f"{label}: PR #{pr.number}"
+    refs = ", ".join(f"#{pr.number}" for pr in prs)
+    return f"{label}: PR {refs}" if len(prs) == 1 else f"{label}: PRs {refs}"
 
 
 def run_plan(config: Config, group: str, plan: list[tuple[Repo, Prompt]]) -> list[str]:

@@ -323,6 +323,7 @@ def cleanup_finished(state: State) -> None:
     """
     sort_recovery(state)
     remaining = []
+    finished = []
     for entry in state.pending:
         pr_ref = f"{entry.repo}#{entry.pr_number}"
         try:
@@ -333,9 +334,14 @@ def cleanup_finished(state: State) -> None:
             continue
         if current in FINISHED_PR_STATES:
             log(f"{pr_ref} is {current.lower()}; cleaning up")
-            remove_checkout(entry)
+            finished.append(entry)
         else:
             remaining.append(entry)
+    in_use = {entry.worktree for entry in remaining}
+    for entry in finished:
+        if entry.worktree not in in_use:
+            remove_checkout(entry)
+            in_use.add(entry.worktree)
     state.pending = remaining
     save_state(state)
     delete_unused_managed_clones(state)

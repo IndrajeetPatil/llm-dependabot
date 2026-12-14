@@ -39,11 +39,8 @@ def format_duration(start: dt.datetime, end: dt.datetime | None) -> str:
     return f"{minutes} min" if minutes else f"{seconds} s"
 
 
-def job_status(job: Job, final: dict[str, str]) -> tuple[str, str]:
-    """A job's outcome as a (CSS class, text) chip."""
-    if job.pr_url is not None:
-        state = final.get(job.pr_url, job.pr_state or "open")
-        return state, state
+def job_status(job: Job) -> tuple[str, str]:
+    """A job's outcome as a (CSS class, text) chip, when it has no pull requests."""
     if job.problem is not None and job.problem.startswith("failed"):
         return "failed", "failed"
     if job.exit_code not in {0, None}:
@@ -53,14 +50,30 @@ def job_status(job: Job, final: dict[str, str]) -> tuple[str, str]:
     return "muted", "unknown" if job.finished else "running"
 
 
+def render_prs(prs: list[tuple[str, str]], final: dict[str, str]) -> tuple[str, str]:
+    """HTML links with status chips for a job's pull requests, plus search text."""
+    esc = html.escape
+    parts = []
+    states = []
+    for url, initial in prs:
+        state = final.get(url, initial)
+        number = url.rpartition("/")[2]
+        parts.append(
+            f'<a href="{esc(url)}">#{number}</a> '
+            f'<span class="chip {state}">{esc(state)}</span>',
+        )
+        states.append(state)
+    return ", ".join(parts), " ".join(states)
+
+
 def render_job(job: Job, owner: str, final: dict[str, str]) -> str:
     """A table row for one job."""
     esc = html.escape
-    kind, text = job_status(job, final)
-    status = f'<span class="chip {kind}">{esc(text)}</span>'
-    if job.pr_url is not None:
-        number = job.pr_url.rpartition("/")[2]
-        status = f'<a href="{esc(job.pr_url)}">#{number}</a> {status}'
+    if job.prs:
+        status, text = render_prs(job.prs, final)
+    else:
+        kind, text = job_status(job)
+        status = f'<span class="chip {kind}">{esc(text)}</span>'
     transcript = (
         f'<a href="{esc(job.transcript.as_uri())}">log</a>'
         if job.transcript and job.transcript.exists()
@@ -113,14 +126,15 @@ def render_dashboard(config: Config) -> str:
     now = dt.datetime.now()
     runs, final = collect_runs(config)
     jobs = [job for run in runs for job in run.jobs]
-    statuses = [job_status(job, final)[0] for job in jobs]
+    pr_states = [final.get(url, state) for job in jobs for url, state in job.prs]
+    non_pr = [job_status(job)[0] for job in jobs if not job.prs]
     tiles = [
         ("Group runs", sum(1 for run in runs if run.jobs)),
         ("Agent runs", len(jobs)),
-        ("Pull requests", sum(1 for job in jobs if job.pr_url is not None)),
-        ("Merged", statuses.count("merged")),
-        ("Open", statuses.count("open")),
-        ("Failed", statuses.count("failed")),
+        ("Pull requests", len(pr_states)),
+        ("Merged", pr_states.count("merged")),
+        ("Open", pr_states.count("open")),
+        ("Failed", non_pr.count("failed")),
     ]
     stats = "".join(
         f'<div class="tile"><span class="value">{value}</span>'
