@@ -36,6 +36,12 @@ prompts:
     path: .github/prompts/gsc-analysis.md
     cadence: monthly
 
+  # Repositories can commit an issue review that fixes unambiguous open issues
+  # without needing human triage.
+  - name: address-issues
+    path: .github/prompts/address-issues.md
+    cadence: monthly
+
 # Existing clones are reused from here; missing ones are cloned here and
 # deleted again once their pull request is merged or closed.
 clone_root: ~/Documents/GitHub
