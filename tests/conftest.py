@@ -188,7 +188,7 @@ class FakeCommands:
             script.write_text(f"#!{sys.executable} -I\n{FAKE_COMMAND}")
             script.chmod(0o755)
 
-    def on(  # ruff: ignore[too-many-arguments] (each is an independent knob)
+    def on(  # ruff: ignore[too-many-parameters] (each is an independent knob)
         self,
         name: str,
         match: str = "",

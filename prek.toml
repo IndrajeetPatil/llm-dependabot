@@ -1,4 +1,4 @@
-minimum_prek_version = "0.5.12"
+minimum_prek_version = "0.6.1"
 default_install_hook_types = ["pre-commit", "pre-push", "commit-msg"]
 default_stages = ["pre-commit"]
 
@@ -14,7 +14,7 @@ id = "check-useless-excludes"
 
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "9026c9127e153371d7a78dfcb0c45ae2046a3d10" # frozen: v0.17.6
+rev = "38633d9dcfcefeec97cfd6ca7d3466f08dd696d4" # frozen: v0.17.7
 
 [[repos.hooks]]
 id = "ruff-check"
@@ -41,7 +41,7 @@ args = ["--pedantic"]
 
 [[repos]]
 repo = "https://github.com/rvben/rumdl-pre-commit"
-rev = "0bed07a4161aeba394138efd3aa7ff0eb1e21e99" # frozen: v0.4.1
+rev = "14c1b1b7aa21245e09a6dc92288a975e2c26071b" # frozen: v0.4.2
 
 [[repos.hooks]]
 id = "rumdl-check"
@@ -76,7 +76,7 @@ id = "gitleaks"
 
 [[repos]]
 repo = "https://github.com/astral-sh/ty-pre-commit"
-rev = "22c2950f1fa39cfbf1d44b790dbf624c9ca032c8" # frozen: v1.3.0
+rev = "ea59141dc67af79cd17c920e5f145b706af5442e" # frozen: v1.4.0
 
 [[repos.hooks]]
 id = "ty"

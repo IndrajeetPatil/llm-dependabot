@@ -14,7 +14,7 @@ description: Update dependencies, workflow actions, and CI tools, and ensure the
 | Python | `.python-version`; the floor in `requires-python`, `target-version` of Ruff, and `python-version` of ty in `pyproject.toml`, `requires-python` in `hooks/check_private_names.py`, and `python-version` of the minimum-Python job in `qa.yml` | `.python-version` on the latest stable CPython release, the floor one minor release below it |
 | prek hooks | Frozen `rev` commit SHAs in `prek.toml` | The latest release of each hook repository |
 | Hook script | `hooks/check_private_names.py.lock`, from its inline metadata | `make update-deps` upgrades it |
-| prek | `minimum_prek_version` in `prek.toml`; `prek-version: latest-known` in `prek.yml` follows the `prek-action` pin | The latest `j178/prek` release |
+| prek | `minimum_prek_version` in `prek.toml`; `prek-version` in `prek.yml` and `conventional-commits.yml` | The latest `j178/prek` release; if the latest `prek-action` release's `latest-known` bundle lags, pin the exact version and archive SHA-256 |
 | GitHub Actions | Every `uses:` line in `.github/workflows/` | `.github/workflows/actions.lock` and every other use of the same action |
 | Transitive GitHub Actions | `.github/workflows/actions.lock` | The action versions the workflows select |
 | gh-actions-lock | `ACTIONS_LOCK_VERSION` in the `Makefile` | The latest `github/gh-actions-lock` release |

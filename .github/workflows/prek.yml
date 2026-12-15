@@ -24,7 +24,7 @@ jobs:
 
       # The private-names hook is a uv script, and ty checks imports in the locked venv.
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -35,7 +35,8 @@ jobs:
       - name: Run prek hooks
         uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with:
-          prek-version: latest-known
+          prek-version: 0.6.1
+          sha256: 4b227c3b6c6d0cba663971b1e0ad5a9c10eae0cc40bf5690778201e08be5c9b5
           extra-args: --all-files --stage pre-commit
         env:
           # Read-only token for hooks that call gh, such as actions.lock checks.

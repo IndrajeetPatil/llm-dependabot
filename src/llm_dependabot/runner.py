@@ -174,7 +174,7 @@ def labelling_early(
         while not stop.wait(LABEL_POLL_SECONDS):
             try:
                 prs = branch_prs(repo.full_name, run_branches(checkout))
-            except Exception as exc:  # ruff: ignore[blind-except] (retry at the next poll)
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] (retry at the next poll)
                 log(f"{label}: cannot look for the pull request yet: {exc}")
                 continue
             for pr in prs:
@@ -311,7 +311,7 @@ def run_plan(config: Config, group: str, plan: list[tuple[Repo, Prompt]]) -> lis
             except SkipRepoError as exc:
                 log(f"{label}: skipped: {exc}")
                 results.append(f"{label}: skipped")
-            except Exception as exc:  # ruff: ignore[blind-except] (keep going with the other repos)
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] (keep going with the other repos)
                 failed_command = isinstance(exc, subprocess.CalledProcessError)
                 detail = exc.stderr if failed_command and exc.stderr else exc
                 log(f"{label}: failed: {detail}")
