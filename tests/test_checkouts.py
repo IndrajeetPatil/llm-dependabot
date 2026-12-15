@@ -1088,11 +1088,30 @@ def test_recovery_work_commands(
             check,
         ),
         (
+            ("git", "-C", checkout.clone, "worktree", "list", "--porcelain"),
+            {"check": False},
+        ),
+        (
             (*git_in, "branch", "--show-current"),
             {"check": False},
         ),
         (
             (*git_in, "reflog", "--format=%gs"),
+            {"check": False},
+        ),
+        (
+            (
+                "git",
+                "-C",
+                checkout.clone,
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads",
+            ),
+            check,
+        ),
+        (
+            ("git", "-C", checkout.clone, "worktree", "list", "--porcelain"),
             {"check": False},
         ),
         ((*git_in, *checkouts.STATUS), check),
@@ -1473,7 +1492,11 @@ def test_worktree_branches_tracks_only_worktree_branches_beyond_baseline(
     git("-C", checkout.worktree, "switch", "--quiet", "--detach")
 
     sh = spy(checkouts, "sh")
-    assert checkouts.worktree_branches(checkout) == {"fix/issue-1", "fix/renamed"}
+    assert checkouts.worktree_branches(checkout) == {
+        checkout.branch,
+        "fix/issue-1",
+        "fix/renamed",
+    }
     assert sh.calls == [
         (
             (
@@ -1486,6 +1509,7 @@ def test_worktree_branches_tracks_only_worktree_branches_beyond_baseline(
             ),
             {},
         ),
+        (("git", "-C", clone, "worktree", "list", "--porcelain"), {"check": False}),
         (
             ("git", "-C", checkout.worktree, "branch", "--show-current"),
             {"check": False},
@@ -1623,3 +1647,103 @@ def test_corrupt_clone_config_keeps_recovery_checkout_and_cleans_others(
     out = capsys.readouterr().out
     assert f"{broken.worktree}: cannot inspect it, so keeping it: " in out
     assert f"{clean.worktree}: recovery checkout holds no work; removing it" in out
+
+
+def test_nested_worktree_branches_and_work_are_tracked_without_owner_worktree(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    tmp_path: Path,
+) -> None:
+    """Additional worktrees created inside the checkout belong to the run."""
+    (clone / ".gitignore").write_text(".worktrees/\n")
+    git("-C", clone, "add", ".gitignore")
+    git("-C", clone, "commit", "--quiet", "-m", "ignore worktrees")
+    git("-C", clone, "push", "--quiet", "origin", "main")
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        tmp_path / "l",
+    )
+    owner_wt = tmp_path / "owner-wt"
+    git("-C", clone, "worktree", "add", "--quiet", "-b", "owner/wt", owner_wt, "main")
+
+    nested_wt = checkout.worktree / ".worktrees" / "issue-2"
+    git(
+        "-C",
+        checkout.worktree,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "fix/nested",
+        nested_wt,
+        "main",
+    )
+    assert checkouts.worktree_branches(checkout) == {checkout.branch, "fix/nested"}
+
+    # Pushed nested branch counts as pushed (not local), keeping lines covered.
+    git("-C", nested_wt, "push", "--quiet", "origin", "HEAD")
+    assert checkouts.recovery_work(checkout) == "pushed"
+
+    # Detached commit only in the nested worktree still counts as local work.
+    git("-C", nested_wt, "switch", "--quiet", "--detach")
+    git("-C", nested_wt, "commit", "--quiet", "--allow-empty", "-m", "nested local")
+    assert checkouts.recovery_work(checkout) == "local"
+
+    checkouts.sync_branches(checkout)
+    remove_checkout(checkout)
+    assert not checkout.worktree.exists()
+    assert not nested_wt.exists()
+    assert owner_wt.exists()
+    assert "owner/wt" in git("-C", clone, "branch", "--list")
+    assert "fix/nested" not in git("-C", clone, "branch", "--list")
+
+
+def test_disabled_reflog_with_unrecorded_branches_keeps_recovery_checkout(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+    spy: Callable[[Any, str], Spy],
+) -> None:
+    """Keep recovery checkouts when missing reflogs leave new branches unrecorded."""
+    assert not checkouts.discovery_incomplete(
+        Checkout(
+            repo="octo/project",
+            clone=clone,
+            worktree=clone.parent / "missing",
+            branch="b",
+            log=clone.parent / "l",
+            started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+        ),
+    )
+
+    git("-C", clone, "config", "core.logAllRefUpdates", "false")
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    assert not checkouts.discovery_incomplete(checkout)
+
+    git("-C", checkout.worktree, "switch", "--quiet", "-c", "fix/hidden")
+    git("-C", checkout.worktree, "switch", "--quiet", "-c", "fix/final")
+    sh = spy(checkouts, "sh")
+    assert checkouts.discovery_incomplete(checkout)
+    assert sh.calls[-1] == (
+        ("git", "-C", checkout.worktree, "reflog", "--format=%gs"),
+        {"check": False},
+    )
+
+    capsys.readouterr()
+    cleanup_finished(State(recovery=[checkout]))
+    assert load_state().recovery == [checkout]
+    assert checkout.worktree.exists()
+    assert f"{checkout.worktree}: worktree reflog is empty; keeping it" in (
+        capsys.readouterr().out
+    )

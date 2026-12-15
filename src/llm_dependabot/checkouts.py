@@ -68,25 +68,58 @@ def local_branches(clone: Path) -> set[str]:
     return set(output.splitlines())
 
 
+def run_worktrees(checkout: Checkout) -> list[Path]:
+    """`checkout.worktree` and any worktrees created inside it for this run."""
+    if not checkout.worktree.exists():
+        return []
+    root = checkout.worktree.resolve()
+    output = sh("git", "-C", checkout.clone, "worktree", "list", "--porcelain",
+                check=False)  # fmt: skip
+    found = [
+        Path(line.removeprefix("worktree "))
+        for line in output.splitlines()
+        if line.startswith("worktree ")
+    ]
+    owned = [
+        wt
+        for wt in found
+        if (resolved := wt.resolve()) == root or root in resolved.parents
+    ]
+    return owned or [checkout.worktree]
+
+
 def worktree_branches(checkout: Checkout) -> set[str]:
-    """Local branches checked out or renamed in `checkout.worktree` during this run."""
+    """Local branches checked out or renamed in `checkout`'s worktrees."""
     if not checkout.worktree.exists() or not (heads := local_branches(checkout.clone)):
         return set()
     seen: set[str] = set()
-    if current := sh(
-        "git",
-        "-C",
-        checkout.worktree,
-        "branch",
-        "--show-current",
-        check=False,
-    ):
-        seen.add(current)
-    reflog = sh("git", "-C", checkout.worktree, "reflog", "--format=%gs", check=False)
-    for line in reflog.splitlines():
-        if line.startswith(("checkout: moving from ", "Branch: renamed ")):
-            seen.add(line.split()[-1].removeprefix("refs/heads/"))
+    for wt in run_worktrees(checkout):
+        if current := sh("git", "-C", wt, "branch", "--show-current", check=False):
+            seen.add(current)
+        reflog = sh("git", "-C", wt, "reflog", "--format=%gs", check=False)
+        for line in reflog.splitlines():
+            if line.startswith("checkout: moving from "):
+                parts = line.split()
+                seen.update((parts[3], parts[5]))
+            elif line.startswith("Branch: renamed "):
+                seen.add(line.split()[-1].removeprefix("refs/heads/"))
     return (seen & heads) - set(checkout.baseline_branches)
+
+
+def discovery_incomplete(checkout: Checkout) -> bool:
+    """Whether missing worktree reflogs hide newly created clone branches."""
+    if not checkout.worktree.exists() or not (heads := local_branches(checkout.clone)):
+        return False
+    unrecorded = (
+        heads - set(checkout.baseline_branches) - set(checkout.recorded_branches)
+    )
+    if not unrecorded:
+        return False
+    return any(
+        (wt / ".git").exists()
+        and not sh("git", "-C", wt, "reflog", "--format=%gs", check=False)
+        for wt in run_worktrees(checkout)
+    )
 
 
 def sync_branches(checkout: Checkout) -> None:
@@ -196,15 +229,18 @@ def find_work(checkout: Checkout) -> Work:
     git = ("git", "-C", checkout.clone)
     branches = set(checkout.recorded_branches)
     revisions = []
-    if checkout.worktree.exists():
-        git = ("git", "-C", checkout.worktree)
+    for wt in run_worktrees(checkout):
+        git = ("git", "-C", wt)
         if sh(*git, *STATUS):
             return "local"
         # The agent may have committed on a detached HEAD, or on a branch it
         # switched to before an interruption could record it as final_branch.
         if current := sh(*git, "branch", "--show-current"):
             branches.add(current)
-        revisions.append("HEAD")
+        if wt == checkout.worktree:
+            revisions.append("HEAD")
+        elif sh(*git, "log", "--oneline", "HEAD", "--not", "--remotes"):
+            return "local"
     names = sorted(branches)
     # Stashes are shared by all of a clone's worktrees; keep only the run's.
     if stashed_on([*names, "(no branch)"], sh(*git, "stash", "list", "--format=%gs")):
@@ -265,6 +301,9 @@ def recovery_work(checkout: Checkout) -> Work:
         return "local"
     try:
         sync_branches(checkout)
+        if discovery_incomplete(checkout):
+            log(f"{checkout.worktree}: worktree reflog is empty; keeping it")
+            return "local"
         return find_work(checkout)
     except subprocess.CalledProcessError as exc:
         log(f"{checkout.worktree}: cannot inspect it, so keeping it: {exc.stderr}")

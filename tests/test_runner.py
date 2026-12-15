@@ -193,6 +193,7 @@ def test_run_agent_options(
     assert opened.calls == [((log, "w"), {"encoding": "utf-8"})]
     [(_, options)] = popen.calls
     assert options.pop("stdout").name == str(log)
+    assert options.pop("env") == runner.agent_env()
     assert options == {
         "cwd": tmp_path,
         "stdin": stdin,
@@ -896,3 +897,106 @@ def test_timeout_tolerates_an_agent_exiting_before_the_signal(
     monkeypatch.setattr(runner.os, "killpg", gone)
     agent = Agent(name="quick", command=[sys.executable, "-c", "pass"])
     assert run_agent(agent, tmp_path, "prompt", tmp_path / "run.log", 1) == -1
+
+
+def test_agent_env_preserves_existing_git_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agent_env appends core.logAllRefUpdates=always after existing entries."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "user.name")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "Existing")
+    env = runner.agent_env()
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_KEY_0"] == "user.name"
+    assert env["GIT_CONFIG_VALUE_0"] == "Existing"
+    assert env["GIT_CONFIG_KEY_1"] == "core.logAllRefUpdates"
+    assert env["GIT_CONFIG_VALUE_1"] == "always"
+
+
+def test_run_agent_records_reflog_when_clone_disables_reflogs(
+    config: Config,
+    make_repo: Callable[..., Repo],
+    tmp_path: Path,
+) -> None:
+    """Agent branch switches are still recorded even when the clone disables reflogs."""
+    origin = tmp_path / "remote/octo/project.git"
+    clone = config.clone_root / "project"
+    git = ["git", "-c", "user.name=T", "-c", "user.email=t@t"]
+    subprocess.run(
+        [*git, "init", "--quiet", "--bare", "--initial-branch=main", origin],
+        check=True,
+    )
+    subprocess.run([*git, "clone", "--quiet", origin, clone], check=True)
+    (clone / "prompt.md").write_text("hi\n")
+    subprocess.run([*git, "-C", clone, "add", "prompt.md"], check=True)
+    subprocess.run([*git, "-C", clone, "commit", "--quiet", "-m", "init"], check=True)
+    subprocess.run([*git, "-C", clone, "push", "--quiet", "origin", "main"], check=True)
+    subprocess.run(
+        [*git, "-C", clone, "config", "core.logAllRefUpdates", "false"],
+        check=True,
+    )
+
+    checkout = checkouts.prepare_checkout(
+        make_repo(),
+        Prompt(name="p", path="prompt.md"),
+        config,
+        State(),
+        tmp_path / "run.log",
+    )
+    agent = Agent(
+        name="git-switcher",
+        command=[
+            sys.executable,
+            "-c",
+            (
+                "import subprocess; "
+                "subprocess.run(['git', 'switch', '-q', '-c', 'fix/one'], check=True); "
+                "subprocess.run(['git', 'switch', '-q', '-c', 'fix/two'], check=True)"
+            ),
+        ],
+    )
+    assert run_agent(agent, checkout.worktree, "p", checkout.log, 1) == 0
+    assert checkouts.worktree_branches(checkout) == {
+        checkout.branch,
+        "fix/one",
+        "fix/two",
+    }
+
+
+@pytest.mark.parametrize(
+    ("prs", "summary"),
+    [
+        pytest.param([], "project p: retained (exit 0)", id="no pr"),
+        pytest.param([pull_request(4)], "project p: PR #4", id="with pr"),
+    ],
+)
+def test_process_repo_retains_checkout_when_discovery_is_incomplete(
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    prs: list[PullRequest],
+    summary: str,
+) -> None:
+    """Keep recovery checkouts when missing reflogs leave unrecorded branches."""
+    root = config.clone_root
+    checkout = checkout_in(root)
+    removed: list[Checkout] = []
+    config.label = None
+    monkeypatch.setattr(runner, "prepare_checkout", lambda *_args: checkout)
+    monkeypatch.setattr(runner, "agent_pass", lambda *_args: (0, prs, set()))
+    monkeypatch.setattr(runner, "discovery_incomplete", lambda _c: True)
+    monkeypatch.setattr(runner, "remove_checkout", removed.append)
+    repo = Repo(owner="octo", name="project", default_branch="main", prompts=("p",))
+    assert (
+        process_repo(repo, Prompt(name="p", path="p.md"), config, State(), root)
+        == summary
+    )
+    assert removed == []
+    saved = load_state()
+    assert saved.recovery == [checkout]
+    assert [entry.pr_number for entry in saved.pending] == [pr.number for pr in prs]
+    assert (
+        f"project p: worktree reflog is empty; retaining {root}"
+        in capsys.readouterr().out
+    )

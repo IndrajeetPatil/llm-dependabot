@@ -13,6 +13,7 @@ import filelock
 from llm_dependabot.checkouts import (
     SkipRepoError,
     cleanup_finished,
+    discovery_incomplete,
     prepare_checkout,
     remove_checkout,
     sync_branches,
@@ -59,6 +60,16 @@ def planned_runs(
     ]
 
 
+def agent_env() -> dict[str, str]:
+    """Subprocess environment forcing git reflogs in the agent's worktrees."""
+    env = dict(os.environ)
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    env["GIT_CONFIG_COUNT"] = str(count + 1)
+    env[f"GIT_CONFIG_KEY_{count}"] = "core.logAllRefUpdates"
+    env[f"GIT_CONFIG_VALUE_{count}"] = "always"
+    return env
+
+
 def run_agent(
     agent: Agent,
     worktree: Path,
@@ -75,6 +86,7 @@ def run_agent(
         proc = subprocess.Popen(
             argv,
             cwd=worktree,
+            env=agent_env(),
             stdin=subprocess.PIPE if via_stdin else subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -208,6 +220,32 @@ def agent_pass(
     return code, prs, labelled
 
 
+def finish_empty_run(
+    checkout: Checkout,
+    state: State,
+    label: str,
+    code: int,
+    *,
+    incomplete: bool,
+) -> str:
+    """Dispose of or retain a checkout when no pull requests were found."""
+    if code != 0:
+        save_state(state)
+        msg = (
+            f"agent exited with code {code}; retained {checkout.worktree} for recovery"
+        )
+        raise RuntimeError(msg)
+    if incomplete:
+        save_state(state)
+        log(f"{label}: worktree reflog is empty; retaining {checkout.worktree}")
+        return f"{label}: retained (exit {code})"
+    log(f"{label}: no pull request was opened; removing the worktree")
+    remove_checkout(checkout)
+    state.recovery.remove(checkout)
+    save_state(state)
+    return f"{label}: no PR (exit {code})"
+
+
 def process_repo(
     repo: Repo,
     prompt: Prompt,
@@ -230,26 +268,19 @@ def process_repo(
         log(f"{label}: retaining {checkout.worktree} for recovery (see `status`)")
         raise
 
+    incomplete = discovery_incomplete(checkout)
     if not prs:
-        if code != 0:
-            save_state(state)
-            msg = (
-                f"agent exited with code {code};"
-                f" retained {checkout.worktree} for recovery"
-            )
-            raise RuntimeError(msg)
-        log(f"{label}: no pull request was opened; removing the worktree")
-        remove_checkout(checkout)
-        state.recovery.remove(checkout)
-        save_state(state)
-        return f"{label}: no PR (exit {code})"
+        return finish_empty_run(checkout, state, label, code, incomplete=incomplete)
 
     for pr in prs:
         log(f"{label}: {pr.state.lower()} pull request {pr.url}")
         state.pending.append(
             Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url),
         )
-    state.recovery.remove(checkout)
+    if incomplete:
+        log(f"{label}: worktree reflog is empty; retaining {checkout.worktree}")
+    else:
+        state.recovery.remove(checkout)
     save_state(state)
     if config.label is not None:
         for pr in prs:
