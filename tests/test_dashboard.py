@@ -91,8 +91,7 @@ def test_parse_group_log() -> None:
     assert first.finished == local("2026-11-24 11:20:11")
     app, lib = first.jobs
     assert (app.repo, app.prompt, app.exit_code) == ("app", "update-deps", 0)
-    assert app.pr_url == "https://github.com/octo/app/pull/12"
-    assert app.pr_state == "open"
+    assert app.prs == [("https://github.com/octo/app/pull/12", "open")]
     assert app.transcript == run_dir / "app-update-deps.log"
     assert lib.problem == "failed: fetch failed"
     assert lib.transcript is None
@@ -196,8 +195,6 @@ def test_only_the_latest_run_of_a_running_group_is_in_progress(
 @pytest.mark.parametrize(
     ("fields", "status"),
     [
-        pytest.param({"pr_url": "u/1"}, ("merged", "merged"), id="merged since"),
-        pytest.param({"pr_url": "u/2"}, ("open", "open"), id="still open"),
         pytest.param({"problem": "failed: x"}, ("failed", "failed"), id="failed"),
         pytest.param({"exit_code": 2}, ("failed", "exit 2"), id="non-zero exit"),
         pytest.param({"problem": "skipped: busy"}, ("muted", "skipped"), id="skipped"),
@@ -206,9 +203,9 @@ def test_only_the_latest_run_of_a_running_group_is_in_progress(
     ],
 )
 def test_job_status(fields: dict[str, object], status: tuple[str, str]) -> None:
-    """Each job outcome maps to its chip, using the final state of its pull request."""
+    """Each non-PR job outcome maps to its chip."""
     job = Job.model_validate({"repo": "a", "prompt": "p", "started": AT, **fields})
-    assert job_status(job, {"u/1": "merged"}) == status
+    assert job_status(job) == status
 
 
 @pytest.mark.parametrize(
@@ -469,8 +466,7 @@ def test_render_dashboard_page(
                 job(
                     finished=AT + dt.timedelta(minutes=20, seconds=5),
                     exit_code=0,
-                    pr_url=pr,
-                    pr_state="open",
+                    prs=[(pr, "open")],
                     transcript=transcript,
                 ),
                 job(repo="lib", prompt="", problem="skipped: busy: retry later"),
@@ -482,7 +478,14 @@ def test_render_dashboard_page(
             group="rest",
             started=AT,
             note="started by hand",
-            jobs=[job(pr_url="https://github.com/octo/app/pull/13")],
+            jobs=[
+                job(
+                    prs=[
+                        ("https://github.com/octo/app/pull/13", "open"),
+                        ("https://github.com/octo/app/pull/14", "open"),
+                    ],
+                ),
+            ],
         ),
         GroupRun(group="rest", started=AT, finished=AT, note="nothing due"),
     ]
@@ -497,11 +500,11 @@ def test_render_dashboard_page(
         '<span class="label">Group runs</span></div>'
         '<div class="tile"><span class="value">5</span>'
         '<span class="label">Agent runs</span></div>'
-        '<div class="tile"><span class="value">2</span>'
+        '<div class="tile"><span class="value">3</span>'
         '<span class="label">Pull requests</span></div>'
         '<div class="tile"><span class="value">1</span>'
         '<span class="label">Merged</span></div>'
-        '<div class="tile"><span class="value">1</span>'
+        '<div class="tile"><span class="value">2</span>'
         '<span class="label">Open</span></div>'
         '<div class="tile"><span class="value">1</span>'
         '<span class="label">Failed</span></div>'
@@ -552,10 +555,12 @@ def test_render_dashboard_page(
         "<tr><th>Repository</th><th>Prompt</th><th>Started</th>"
         '<th class="num">Took</th><th class="num">Exit</th>'
         "<th>Pull request</th><th>Transcript</th></tr></thead><tbody>"
-        '<tr data-search="app p open"><th scope="row">'
+        '<tr data-search="app p open open"><th scope="row">'
         '<a href="https://github.com/octo/app">app</a></th><td>p</td>'
         '<td>11:00</td><td class="num">&ndash;</td><td class="num"></td>'
         '<td><a href="https://github.com/octo/app/pull/13">#13</a> '
+        '<span class="chip open">open</span>, '
+        '<a href="https://github.com/octo/app/pull/14">#14</a> '
         '<span class="chip open">open</span></td><td></td></tr></tbody>'
         "</table></div></section>"
         '<section class="run empty"><h3>'

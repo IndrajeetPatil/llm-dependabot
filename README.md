@@ -47,8 +47,9 @@ checks, and review process.
 ![Software Giga Factory: a staggered schedule activates each project’s software factory. Prompts drive dependency updates, refactoring, simplification, and more; each runs in an isolated worktree, opens a pull request, and passes through project checks and independent LLM review, with findings returned for fixes. Weekly group schedules, monthly prompts when due, one repository and due prompt at a time.](https://raw.githubusercontent.com/IndrajeetPatil/llm-dependabot/main/docs/images/giga-factory.webp)
 
 - **Opt in per repository and prompt:** a repository takes part in each
-  prompt it commits, such as `.github/prompts/update-deps.md` or
-  `.github/prompts/simplify-codebase.md`, and the prompt runs verbatim.
+  prompt it commits, such as `.github/prompts/update-deps.md`,
+  `.github/prompts/simplify-codebase.md`, or
+  `.github/prompts/address-issues.md`, and the prompt runs verbatim.
 
 - **A staggered schedule:** repositories are grouped by ecosystem, each group
   runs on its own weekday, and each prompt runs weekly or monthly.
@@ -65,7 +66,8 @@ checks, and review process.
 I use it to maintain my own open-source repositories: web applications,
 Python and R packages, and everything else. They receive dependency updates
 every week (every month for R packages), once a month a pass that
-simplifies the code with what the updated dependencies now offer, and, for
+simplifies the code with what the updated dependencies now offer, once a
+month an issue-triage pass that fixes unambiguous open issues, and, for
 websites, a monthly pass that fixes what Google Search Console reports.
 
 ## Build your own

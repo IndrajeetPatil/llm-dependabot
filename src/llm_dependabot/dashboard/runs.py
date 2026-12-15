@@ -30,8 +30,7 @@ class Job(Strict):
     started: dt.datetime
     finished: dt.datetime | None = None
     exit_code: int | None = None
-    pr_url: str | None = None
-    pr_state: str | None = None
+    prs: list[tuple[str, str]] = Field(default_factory=list)
     # Why the job ended without a pull request: skipped, failed, or none opened.
     problem: str | None = None
     transcript: Path | None = None
@@ -90,7 +89,7 @@ def record_job_event(
     if code := EXIT_EVENT.fullmatch(event):
         job.exit_code, job.finished = int(code[1]), at
     elif pr := PR_EVENT.fullmatch(event):
-        job.pr_state, job.pr_url = pr[1], pr[2]
+        job.prs.append((pr[2], pr[1]))
     elif event.startswith("no pull request"):
         job.problem = "no pull request"
     elif problem:

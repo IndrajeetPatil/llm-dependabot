@@ -70,15 +70,15 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def no_recovered_prs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Find no pull request for any recovery checkout, without calling GitHub.
+    """Find no pull requests for any recovery checkout, without calling GitHub.
 
     pyproject.toml lists this fixture in usefixtures; tests of the lookup
-    patch checkouts.branch_pr themselves.
+    patch checkouts.branch_prs themselves.
     """
     monkeypatch.setattr(
         checkouts,
-        "branch_pr",
-        lambda _repo, _branches: None,
+        "branch_prs",
+        lambda _repo, _branches: [],
     )
 
 

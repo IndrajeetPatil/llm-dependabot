@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from llm_dependabot.github import FINISHED_PR_STATES, branch_pr, pr_state
+from llm_dependabot.github import FINISHED_PR_STATES, branch_prs, pr_state
 from llm_dependabot.paths import WORKTREE_ROOT
 from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Checkout, Pending, save_state
@@ -59,6 +59,77 @@ def remote_matches(clone: Path, repo: Repo) -> bool:
     return url.lower().removesuffix(".git").endswith(repo.full_name.lower())
 
 
+def local_branches(clone: Path) -> set[str]:
+    """Every local branch name in `clone`, or empty when `clone` is absent."""
+    if not (clone / ".git").exists():
+        return set()
+    output = sh("git", "-C", clone, "for-each-ref", "--format=%(refname:short)",
+                "refs/heads")  # fmt: skip
+    return set(output.splitlines())
+
+
+def run_worktrees(checkout: Checkout) -> list[Path]:
+    """`checkout.worktree` and any worktrees created inside it for this run."""
+    if not checkout.worktree.exists():
+        return []
+    root = checkout.worktree.resolve()
+    output = sh("git", "-C", checkout.clone, "worktree", "list", "--porcelain",
+                check=False)  # fmt: skip
+    found = [
+        Path(line.removeprefix("worktree "))
+        for line in output.splitlines()
+        if line.startswith("worktree ")
+    ]
+    owned = [
+        wt
+        for wt in found
+        if (resolved := wt.resolve()) == root or root in resolved.parents
+    ]
+    return owned or [checkout.worktree]
+
+
+def worktree_branches(checkout: Checkout) -> set[str]:
+    """Local branches checked out or renamed in `checkout`'s worktrees."""
+    if not checkout.worktree.exists() or not (heads := local_branches(checkout.clone)):
+        return set()
+    seen: set[str] = set()
+    for wt in run_worktrees(checkout):
+        if current := sh("git", "-C", wt, "branch", "--show-current", check=False):
+            seen.add(current)
+        reflog = sh("git", "-C", wt, "reflog", "--format=%gs", check=False)
+        for line in reflog.splitlines():
+            if line.startswith("checkout: moving from "):
+                parts = line.split()
+                seen.update((parts[3], parts[5]))
+    return (seen & heads) - set(checkout.baseline_branches)
+
+
+def discovery_incomplete(checkout: Checkout) -> bool:
+    """Whether missing worktree reflogs hide newly created clone branches."""
+    if not checkout.worktree.exists() or not (heads := local_branches(checkout.clone)):
+        return False
+    unrecorded = (
+        heads - set(checkout.baseline_branches) - set(checkout.recorded_branches)
+    )
+    if not unrecorded:
+        return False
+    return any(
+        (wt / ".git").exists()
+        and not sh("git", "-C", wt, "reflog", "--format=%gs", check=False)
+        for wt in run_worktrees(checkout)
+    )
+
+
+def sync_branches(checkout: Checkout) -> None:
+    """Record extra local branches created in `checkout.worktree` during this run."""
+    known = {checkout.branch}
+    if checkout.final_branch is not None:
+        known.add(checkout.final_branch)
+    checkout.extra_branches = sorted(
+        (worktree_branches(checkout) | set(checkout.extra_branches)) - known,
+    )
+
+
 def prepare_checkout(
     repo: Repo,
     prompt: Prompt,
@@ -86,6 +157,7 @@ def prepare_checkout(
         save_state(state)
 
     sh("git", "-C", clone, "fetch", "--prune", "--quiet", "origin")
+    baseline = sorted(local_branches(clone))
     started = dt.datetime.now(dt.UTC).replace(microsecond=0)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
     checkout = Checkout(
@@ -93,6 +165,7 @@ def prepare_checkout(
         clone=clone,
         worktree=WORKTREE_ROOT / f"{repo.name}-{prompt.name}-{stamp}",
         branch=f"chore/{prompt.name}-{stamp}",
+        baseline_branches=baseline,
         log=log_path,
         started=started,
     )
@@ -154,15 +227,19 @@ def find_work(checkout: Checkout) -> Work:
     git = ("git", "-C", checkout.clone)
     branches = set(checkout.recorded_branches)
     revisions = []
-    if checkout.worktree.exists():
-        git = ("git", "-C", checkout.worktree)
-        if sh(*git, *STATUS):
+    for wt in run_worktrees(checkout):
+        wt_git = ("git", "-C", wt)
+        if sh(*wt_git, *STATUS):
             return "local"
         # The agent may have committed on a detached HEAD, or on a branch it
         # switched to before an interruption could record it as final_branch.
-        if current := sh(*git, "branch", "--show-current"):
+        if current := sh(*wt_git, "branch", "--show-current"):
             branches.add(current)
-        revisions.append("HEAD")
+        if wt == checkout.worktree:
+            git = wt_git
+            revisions.append("HEAD")
+        elif sh(*wt_git, "log", "--oneline", "HEAD", "--not", "--remotes"):
+            return "local"
     names = sorted(branches)
     # Stashes are shared by all of a clone's worktrees; keep only the run's.
     if stashed_on([*names, "(no branch)"], sh(*git, "stash", "list", "--format=%gs")):
@@ -222,36 +299,45 @@ def recovery_work(checkout: Checkout) -> Work:
         log(f"{checkout.worktree}: {reason}, so keeping it")
         return "local"
     try:
+        sync_branches(checkout)
+        if discovery_incomplete(checkout):
+            log(f"{checkout.worktree}: worktree reflog is empty; keeping it")
+            return "local"
         return find_work(checkout)
     except subprocess.CalledProcessError as exc:
         log(f"{checkout.worktree}: cannot inspect it, so keeping it: {exc.stderr}")
         return "local"
 
 
-def recovered_pr(checkout: Checkout) -> Pending | None:
-    """The checkout as a pending one, if its recorded branches have a pull request.
+def recovered_prs(checkout: Checkout) -> list[Pending]:
+    """Pending entries for every pull request an interrupted run opened.
 
-    A run interrupted after its agent opened a pull request, but before the
-    runner looked it up, leaves a recovery checkout whose work is already on
+    A run interrupted after its agent opened pull requests, but before the
+    runner looked them up, leaves a recovery checkout whose work is already on
     GitHub. A failed lookup keeps the checkout for recovery.
     """
     try:
-        pr = branch_pr(checkout.repo, checkout.recorded_branches)
+        prs = branch_prs(checkout.repo, checkout.recorded_branches)
     except subprocess.CalledProcessError as exc:
-        log(f"{checkout.worktree}: cannot look up its pull request: {exc.stderr}")
-        return None
-    if pr is None:
-        return None
-    log(f"{checkout.worktree}: found {pr.url}; tracking it like any other")
-    return Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url)
+        log(f"{checkout.worktree}: cannot look up its pull requests: {exc.stderr}")
+        return []
+    if not prs:
+        return []
+    for pr in prs:
+        log(f"{checkout.worktree}: found {pr.url}; tracking it like any other")
+    return [
+        Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url)
+        for pr in prs
+    ]
 
 
 def sort_recovery(state: State) -> None:
-    """Remove recovery checkouts that hold no work, and track any with a PR.
+    """Remove recovery checkouts that hold no work, and track any with PRs.
 
     Removing empty ones keeps them from piling up. Tracking those whose only
-    work is a pushed branch with a pull request lets cleanup remove them once
-    it is merged or closed; local work is never put at risk that way.
+    work is pushed branches with pull requests lets cleanup remove them once
+    every pull request is merged or closed; local work is never put at risk
+    that way.
     """
     kept = []
     for checkout in state.recovery:
@@ -259,8 +345,8 @@ def sort_recovery(state: State) -> None:
         if work is None:
             log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
             remove_checkout(checkout)
-        elif work == "pushed" and (pending := recovered_pr(checkout)):
-            state.pending.append(pending)
+        elif work == "pushed" and (pending := recovered_prs(checkout)):
+            state.pending.extend(pending)
         else:
             kept.append(checkout)
     state.recovery = kept
@@ -323,6 +409,7 @@ def cleanup_finished(state: State) -> None:
     """
     sort_recovery(state)
     remaining = []
+    finished = []
     for entry in state.pending:
         pr_ref = f"{entry.repo}#{entry.pr_number}"
         try:
@@ -333,9 +420,14 @@ def cleanup_finished(state: State) -> None:
             continue
         if current in FINISHED_PR_STATES:
             log(f"{pr_ref} is {current.lower()}; cleaning up")
-            remove_checkout(entry)
+            finished.append(entry)
         else:
             remaining.append(entry)
+    in_use = {entry.worktree for entry in [*remaining, *state.recovery]}
+    for entry in finished:
+        if entry.worktree not in in_use:
+            remove_checkout(entry)
+            in_use.add(entry.worktree)
     state.pending = remaining
     save_state(state)
     delete_unused_managed_clones(state)

@@ -13,10 +13,13 @@ import filelock
 from llm_dependabot.checkouts import (
     SkipRepoError,
     cleanup_finished,
+    discovery_incomplete,
     prepare_checkout,
     remove_checkout,
+    sync_branches,
+    worktree_branches,
 )
-from llm_dependabot.github import add_label, find_pr
+from llm_dependabot.github import add_label, branch_prs
 from llm_dependabot.paths import LOCK_FILE, LOG_DIR
 from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Pending, load_state, save_state
@@ -57,6 +60,16 @@ def planned_runs(
     ]
 
 
+def agent_env() -> dict[str, str]:
+    """Subprocess environment forcing git reflogs in the agent's worktrees."""
+    env = dict(os.environ)
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    env["GIT_CONFIG_COUNT"] = str(count + 1)
+    env[f"GIT_CONFIG_KEY_{count}"] = "core.logAllRefUpdates"
+    env[f"GIT_CONFIG_VALUE_{count}"] = "always"
+    return env
+
+
 def run_agent(
     agent: Agent,
     worktree: Path,
@@ -73,6 +86,7 @@ def run_agent(
         proc = subprocess.Popen(
             argv,
             cwd=worktree,
+            env=agent_env(),
             stdin=subprocess.PIPE if via_stdin else subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -127,6 +141,15 @@ def label_pr(
     return True
 
 
+def run_branches(checkout: Checkout) -> list[str]:
+    """Every branch owned by this run, including ones created in its worktree."""
+    return sorted({
+        *checkout.recorded_branches,
+        current_branch(checkout),
+        *worktree_branches(checkout),
+    })
+
+
 @contextmanager
 def labelling_early(
     checkout: Checkout,
@@ -134,11 +157,12 @@ def labelling_early(
     pr_label: PullRequestLabel | None,
     label: str,
 ) -> Generator[set[int]]:
-    """While the agent works, label its pull request as soon as one exists.
+    """While the agent works, label its pull requests as soon as each exists.
 
-    Agents often keep working for hours after opening the pull request, for
-    example while they wait for CI and review. Yields the numbers of the pull
-    requests labelled so far, so the check after the agent exits can skip them.
+    Agents often keep working for hours after opening a pull request, for
+    example while they wait for CI and review, or open several pull requests in
+    one run. Yields the numbers of the pull requests labelled so far, so the
+    check after the agent exits can skip them.
     """
     labelled: set[int] = set()
     if pr_label is None:
@@ -149,14 +173,14 @@ def labelling_early(
     def watch(pr_label: PullRequestLabel) -> None:
         while not stop.wait(LABEL_POLL_SECONDS):
             try:
-                pr = find_pr(repo, current_branch(checkout), checkout.started)
+                prs = branch_prs(repo.full_name, run_branches(checkout))
             except Exception as exc:  # ruff: ignore[blind-except] (retry at the next poll)
                 log(f"{label}: cannot look for the pull request yet: {exc}")
                 continue
-            if pr is not None and label_pr(repo, pr, pr_label, label):
-                labelled.add(pr.number)
-                log(f"{label}: labelled {pr.url}")
-                return
+            for pr in prs:
+                if pr.number not in labelled and label_pr(repo, pr, pr_label, label):
+                    labelled.add(pr.number)
+                    log(f"{label}: labelled {pr.url}")
 
     watcher = threading.Thread(target=watch, args=(pr_label,), daemon=True)
     watcher.start()
@@ -173,8 +197,8 @@ def agent_pass(
     prompt: Prompt,
     config: Config,
     label: str,
-) -> tuple[int, PullRequest | None, set[int]]:
-    """Run the agent in a prepared checkout, then find the pull request it opened.
+) -> tuple[int, list[PullRequest], set[int]]:
+    """Run the agent in a prepared checkout, then find the pull requests it opened.
 
     Also returns the pull requests labelled while the agent ran.
     """
@@ -191,8 +215,35 @@ def agent_pass(
         )
     log(f"{label}: agent exited with code {code}")
     checkout.final_branch = current_branch(checkout)
-    pr = find_pr(repo, checkout.final_branch, checkout.started)
-    return code, pr, labelled
+    sync_branches(checkout)
+    prs = branch_prs(repo.full_name, checkout.recorded_branches)
+    return code, prs, labelled
+
+
+def finish_empty_run(
+    checkout: Checkout,
+    state: State,
+    label: str,
+    code: int,
+    *,
+    incomplete: bool,
+) -> str:
+    """Dispose of or retain a checkout when no pull requests were found."""
+    if code != 0:
+        save_state(state)
+        msg = (
+            f"agent exited with code {code}; retained {checkout.worktree} for recovery"
+        )
+        raise RuntimeError(msg)
+    if incomplete:
+        save_state(state)
+        log(f"{label}: worktree reflog is empty; retaining {checkout.worktree}")
+        return f"{label}: retained (exit {code})"
+    log(f"{label}: no pull request was opened; removing the worktree")
+    remove_checkout(checkout)
+    state.recovery.remove(checkout)
+    save_state(state)
+    return f"{label}: no PR (exit {code})"
 
 
 def process_repo(
@@ -211,38 +262,36 @@ def process_repo(
     state.recovery.append(checkout)
     save_state(state)
     try:
-        code, pr, labelled = agent_pass(checkout, repo, prompt, config, label)
+        code, prs, labelled = agent_pass(checkout, repo, prompt, config, label)
     except Exception:
         save_state(state)
         log(f"{label}: retaining {checkout.worktree} for recovery (see `status`)")
         raise
 
-    if pr is None:
-        if code != 0:
-            save_state(state)
-            msg = (
-                f"agent exited with code {code};"
-                f" retained {checkout.worktree} for recovery"
-            )
-            raise RuntimeError(msg)
-        log(f"{label}: no pull request was opened; removing the worktree")
-        remove_checkout(checkout)
-        state.recovery.remove(checkout)
-        save_state(state)
-        return f"{label}: no PR (exit {code})"
+    incomplete = discovery_incomplete(checkout)
+    if not prs:
+        return finish_empty_run(checkout, state, label, code, incomplete=incomplete)
 
-    log(f"{label}: {pr.state.lower()} pull request {pr.url}")
-    state.pending.append(
-        Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url),
-    )
-    state.recovery.remove(checkout)
+    for pr in prs:
+        log(f"{label}: {pr.state.lower()} pull request {pr.url}")
+        state.pending.append(
+            Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url),
+        )
+    if incomplete:
+        log(f"{label}: worktree reflog is empty; retaining {checkout.worktree}")
+    else:
+        state.recovery.remove(checkout)
     save_state(state)
-    if config.label is not None and pr.number not in labelled:
-        label_pr(repo, pr, config.label, label)
+    if config.label is not None:
+        for pr in prs:
+            if pr.number not in labelled:
+                label_pr(repo, pr, config.label, label)
     if code != 0:
-        msg = f"agent exited with code {code}; tracking {pr.url} for cleanup"
+        urls = ", ".join(pr.url for pr in prs)
+        msg = f"agent exited with code {code}; tracking {urls} for cleanup"
         raise RuntimeError(msg)
-    return f"{label}: PR #{pr.number}"
+    refs = ", ".join(f"#{pr.number}" for pr in prs)
+    return f"{label}: PR {refs}" if len(prs) == 1 else f"{label}: PRs {refs}"
 
 
 def run_plan(config: Config, group: str, plan: list[tuple[Repo, Prompt]]) -> list[str]:

@@ -110,6 +110,10 @@ prompts:
   - name: gsc-analysis
     path: .github/prompts/gsc-analysis.md
     cadence: monthly
+
+  - name: address-issues
+    path: .github/prompts/address-issues.md
+    cadence: monthly
 ```
 
 | Key | Meaning |
@@ -146,7 +150,7 @@ A repository joins the first group whose `languages` include its GitHub
 primary language. The group with `languages: ["*"]` takes everything else.
 The default schedule, with nothing on Fridays or at weekends:
 
-| Group | Languages | Day | `update-deps` | `simplify-codebase` and `gsc-analysis` |
+| Group | Languages | Day | `update-deps` | `simplify-codebase`, `gsc-analysis`, and `address-issues` |
 | --- | --- | --- | --- | --- |
 | `web` | TypeScript, JavaScript, Astro, Svelte, Vue, HTML, and CSS | Monday 11:00 | weekly | first Monday of the month |
 | `python` | Python | Tuesday 11:00 | weekly | first Tuesday of the month |

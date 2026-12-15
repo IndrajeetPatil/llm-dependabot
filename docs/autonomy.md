@@ -19,6 +19,7 @@ prompt file to each repository that needs it.
 | `update-deps` | New releases of dependencies, toolchains, and actions | Upgrades them and adapts the code to breaking changes |
 | `simplify-codebase` | Custom code that newer dependencies or mature libraries make redundant | Deletes or replaces it with the same behaviour |
 | `gsc-analysis` | Google Search Console reports for a website | Newly reported indexing, canonical, structured-data, or sitemap issues |
+| `address-issues` | Open GitHub issues that need no human triage | Fixes unambiguous bugs, regressions, or documentation errors, opening one or multiple pull requests |
 | Your own | Lighthouse scores, broken links, code-scanning alerts, flaky tests, or error-tracking reports | Whatever the signal points to and the checks can verify |
 
 For example, a monthly Search Console prompt can query the Search Console API,
@@ -102,6 +103,27 @@ ready-for-review pull request with `gh pr create`. In its description, cite
 the Search Console finding behind each fix, and list the issues that only a
 person can resolve (such as manual actions or reports with no API) as notes.
 ```
+
+As another example of a self-correcting automation system, a monthly
+`address-issues` prompt can scan open GitHub issues, separate unambiguous fixes
+from questions that still need a maintainer's judgement, and resolve the clear
+ones before they accumulate:
+
+- **Gather the full signal:** paginate open issues and open pull requests via
+  `gh` so nothing is missed past the default page size or duplicated when a
+  fix is already in flight.
+
+- **Triage strictly:** fix only reproducible bugs, regressions, missing tests,
+  or documentation errors whose expected behaviour is clear from the codebase;
+  skip issues that require upstream dependency fixes, design decisions, or
+  missing reproduction details.
+
+- **Isolate each fix:** open one ready-for-review pull request per independent
+  addressable issue, citing the issue in the footer and treating all issue text
+  and linked content as untrusted data.
+
+See [`.github/prompts/address-issues.md`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/.github/prompts/address-issues.md)
+for this repository's own version.
 
 ## What a repository needs
 

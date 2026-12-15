@@ -2,7 +2,6 @@
 
 import datetime as dt
 import json
-from itertools import starmap
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,8 +11,7 @@ from llm_dependabot.config import PullRequestLabel
 from llm_dependabot.github import (
     GitHubRepo,
     add_label,
-    branch_pr,
-    find_pr,
+    branch_prs,
     gh_json,
     has_prompt,
     owned_repos,
@@ -72,85 +70,28 @@ def pull_request(number: int, created: dt.datetime) -> dict[str, Any]:
     }
 
 
-BEFORE: dt.datetime = STARTED - dt.timedelta(minutes=1)
-
-
-@pytest.mark.parametrize(
-    ("by_head", "recent", "expected"),
-    [
-        pytest.param(
-            [(3, STARTED), (5, STARTED)],
-            [],
-            5,
-            id="newest on the run branch",
-        ),
-        pytest.param(
-            [],
-            [(7, BEFORE), (8, STARTED)],
-            8,
-            id="opened since the run started",
-        ),
-        pytest.param(
-            [],
-            [(8, STARTED), (9, STARTED)],
-            9,
-            id="newest opened since the run started",
-        ),
-        pytest.param([], [(7, BEFORE)], None, id="only older pull requests"),
-        pytest.param([], [], None, id="none at all"),
-    ],
-)
-def test_find_pr(
-    commands: FakeCommands,
-    make_repo: Callable[..., Repo],
-    by_head: list[tuple[int, dt.datetime]],
-    recent: list[tuple[int, dt.datetime]],
-    expected: int | None,
-) -> None:
-    """The run branch's newest pull request, else one opened since the run started."""
-    commands.on("gh", "--head", stdout=json.dumps(list(starmap(pull_request, by_head))))
-    commands.on(
-        "gh",
-        "--author",
-        stdout=json.dumps(list(starmap(pull_request, recent))),
-    )
-    found = find_pr(make_repo(), "chore/update-deps", STARTED)
-    assert (found.number if found else None) == expected
-    base = [
-        "pr",
-        "list",
-        "-R",
-        "octo/project",
-        "--state",
-        "all",
-        "--json",
-        "number,url,state,createdAt",
-    ]
-    by_author = [[*base, "--author", "@me", "--limit", "20"]] if not by_head else []
-    assert commands.calls("gh") == [
-        [*base, "--head", "chore/update-deps"],
-        *by_author,
-    ]
-
-
 @pytest.mark.parametrize(
     ("by_branch", "expected"),
     [
-        pytest.param({"a": [3], "b": [5, 4]}, 5, id="newest across branches"),
-        pytest.param({"a": [], "b": []}, None, id="none"),
+        pytest.param(
+            {"a": [3], "b": [5, 4, 3]},
+            [3, 4, 5],
+            id="sorted across branches",
+        ),
+        pytest.param({"a": [], "b": []}, [], id="none"),
     ],
 )
-def test_branch_pr(
+def test_branch_prs(
     commands: FakeCommands,
     by_branch: dict[str, list[int]],
-    expected: int | None,
+    expected: list[int],
 ) -> None:
-    """Each branch is listed in turn, and the newest pull request wins."""
+    """Each branch is listed in turn, deduplicating and sorting pull requests."""
     for branch, numbers in by_branch.items():
         prs = [pull_request(number, STARTED) for number in numbers]
         commands.on("gh", f"--head {branch}", stdout=json.dumps(prs))
-    found = branch_pr("octo/project", ["a", "b"])
-    assert (found.number if found else None) == expected
+    found = branch_prs("octo/project", ["a", "b"])
+    assert [pr.number for pr in found] == expected
     base = [
         "pr",
         "list",

@@ -145,20 +145,12 @@ def list_prs(repo: str, *args: str) -> list[PullRequest]:
     return gh_json(list[PullRequest], *base, *args)
 
 
-def branch_pr(repo: str, branches: Iterable[str]) -> PullRequest | None:
-    """The newest pull request from any of the branches, if any."""
-    prs = [pr for branch in branches for pr in list_prs(repo, "--head", branch)]
-    return max(prs, key=lambda p: p.number, default=None)
-
-
-def find_pr(repo: Repo, branch: str, started: dt.datetime) -> PullRequest | None:
-    """The pull request a run opened, if any."""
-    if pr := branch_pr(repo.full_name, [branch]):
-        return pr
-    # The agent may have pushed to a branch of its own choosing.
-    recent = list_prs(repo.full_name, "--author", "@me", "--limit", "20")
-    prs = [p for p in recent if p.created_at >= started]
-    return max(prs, key=lambda p: p.number, default=None)
+def branch_prs(repo: str, branches: Iterable[str]) -> list[PullRequest]:
+    """Every pull request from any of the branches, sorted by number."""
+    by_number = {
+        pr.number: pr for branch in branches for pr in list_prs(repo, "--head", branch)
+    }
+    return [by_number[number] for number in sorted(by_number)]
 
 
 def add_label(repo: Repo, number: int, label: PullRequestLabel) -> None:

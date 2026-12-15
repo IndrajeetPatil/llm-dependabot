@@ -6,6 +6,16 @@ All notable changes to llm-dependabot are recorded here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Add `address-issues` (`.github/prompts/address-issues.md`) to the default
+  monthly prompts in `config.yaml`, and document it alongside `gsc-analysis`
+  in the autonomous evolution guide.
+
+- Discover, label, track, recover, and render every pull request opened during
+  a single agent run, keeping the shared worktree until all of its pull
+  requests finish.
+
 ### Fixed
 
 - Remove recovery checkouts that hold no work during cleanup, so agents that

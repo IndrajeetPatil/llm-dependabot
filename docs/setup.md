@@ -173,6 +173,9 @@ branch. The default configuration recognises:
   registered in Google Search Console; see the
   [example prompt](autonomy.md#self-healing-beyond-dependencies))
 
+- `.github/prompts/address-issues.md` (runs monthly by default; checks open
+  GitHub issues and fixes those needing no human triage)
+
 The agent receives the file verbatim, as its only instruction, from inside a
 fresh worktree. A good prompt contains:
 
@@ -225,9 +228,10 @@ what changed and which checks passed.
 
 > [!TIP]
 > This repository's own prompts,
-> [`.github/prompts/update-deps.md`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/.github/prompts/update-deps.md)
-> and
+> [`.github/prompts/update-deps.md`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/.github/prompts/update-deps.md),
 > [`.github/prompts/simplify-codebase.md`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/.github/prompts/simplify-codebase.md),
+> and
+> [`.github/prompts/address-issues.md`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/.github/prompts/address-issues.md),
 > show fuller versions. They name this repository's own files and `make`
 > targets, so adapt those to each project rather than copying them verbatim.
 > To share a prompt across many repositories, keep one canonical copy and

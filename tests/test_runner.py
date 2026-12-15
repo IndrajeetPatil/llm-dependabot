@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, override
 import pytest
 import typer
 
-from llm_dependabot import runner
+from llm_dependabot import checkouts, runner
 from llm_dependabot.checkouts import SkipRepoError
 from llm_dependabot.config import Agent, Prompt, PullRequestLabel
 from llm_dependabot.github import PullRequest, Repo
@@ -193,6 +193,7 @@ def test_run_agent_options(
     assert opened.calls == [((log, "w"), {"encoding": "utf-8"})]
     [(_, options)] = popen.calls
     assert options.pop("stdout").name == str(log)
+    assert options.pop("env") == runner.agent_env()
     assert options == {
         "cwd": tmp_path,
         "stdin": stdin,
@@ -283,19 +284,23 @@ def test_label_pr(
 class FakeGitHub:
     """Pull request lookups and labels, answered from a script of results."""
 
-    def __init__(self, lookups: list[PullRequest | Exception | None]) -> None:
+    def __init__(
+        self,
+        lookups: list[list[PullRequest] | Exception],
+        target: int = 1,
+    ) -> None:
         """Answer each lookup with the next result, then the last one forever."""
-        self.lookups: list[PullRequest | Exception | None] = lookups
+        self.lookups: list[list[PullRequest] | Exception] = lookups
+        self.target: int = target
         self.calls: int = 0
         self.labelled: list[int] = []
         self.done: threading.Event = threading.Event()
 
-    def find_pr(
+    def branch_prs(
         self,
-        _repo: Repo,
-        _branch: str,
-        _started: dt.datetime,
-    ) -> PullRequest | None:
+        _repo: str,
+        _branches: list[str],
+    ) -> list[PullRequest]:
         """Return or raise the next scripted result."""
         result = self.lookups[min(self.calls, len(self.lookups) - 1)]
         self.calls += 1
@@ -310,9 +315,10 @@ class FakeGitHub:
         _label: PullRequestLabel,
         _name: str,
     ) -> bool:
-        """Record the label and signal that the watcher has done its work."""
+        """Record the label and signal once the expected pull requests are labelled."""
         self.labelled.append(pr.number)
-        self.done.set()
+        if len(self.labelled) >= self.target:
+            self.done.set()
         return True
 
 
@@ -320,11 +326,14 @@ class FakeGitHub:
 def github(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeGitHub]:
     """Install a fake GitHub for the watcher, polling every few milliseconds."""
 
-    def install(*lookups: PullRequest | Exception | None) -> FakeGitHub:
+    def install(
+        *lookups: list[PullRequest] | Exception,
+        target: int = 1,
+    ) -> FakeGitHub:
         """Fake the lookups in order."""
-        fake = FakeGitHub(list(lookups))
+        fake = FakeGitHub(list(lookups), target=target)
         monkeypatch.setattr(runner, "LABEL_POLL_SECONDS", 0.005)
-        monkeypatch.setattr(runner, "find_pr", fake.find_pr)
+        monkeypatch.setattr(runner, "branch_prs", fake.branch_prs)
         monkeypatch.setattr(runner, "label_pr", fake.label_pr)
         monkeypatch.setattr(runner, "current_branch", lambda checkout: checkout.branch)
         return fake
@@ -332,48 +341,57 @@ def github(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeGitHub]:
     return install
 
 
-def test_the_watcher_labels_the_pull_request_once_it_exists(
+def test_the_watcher_labels_pull_requests_as_they_appear(
     github: Callable[..., FakeGitHub],
     make_repo: Callable[..., Repo],
     tmp_path: Path,
 ) -> None:
-    """The watcher retries through misses and errors, labels once, then stops."""
-    fake = github(None, RuntimeError("gh is down"), pull_request(9))
-    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p") as labelled:
+    """The watcher retries through misses and errors, and labels every new PR once."""
+    fake = github(
+        [],
+        RuntimeError("gh is down"),
+        [pull_request(9)],
+        [pull_request(9), pull_request(10)],
+        target=2,
+    )
+    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p") as (labelled):
         assert fake.done.wait(5)
-    assert labelled == {9}
-    assert fake.labelled == [9]
-    assert fake.calls == 3
+    assert labelled == {9, 10}
+    assert fake.labelled == [9, 10]
+    assert fake.calls >= 4
 
 
-@pytest.mark.parametrize(
-    ("pr_label", "polls"),
-    [
-        pytest.param(None, False, id="no label: never starts"),
-        pytest.param(LABEL, True, id="label: stops at exit"),
-    ],
-)
 def test_the_watcher_stops_when_the_agent_exits(
     github: Callable[..., FakeGitHub],
     make_repo: Callable[..., Repo],
     tmp_path: Path,
-    pr_label: PullRequestLabel | None,
-    *,
-    polls: bool,
 ) -> None:
     """Leaving the block stops and joins the watcher, which labelled nothing."""
-    fake = github(None)
-    with labelling_early(checkout_in(tmp_path), make_repo(), pr_label, "p") as labelled:
+    fake = github([])
+    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p") as (labelled):
         assert fake.done.wait(0.05) is False
     assert labelled == set()
     assert fake.labelled == []
-    assert (fake.calls > 0) is polls
+    assert fake.calls > 0
+
+
+def test_no_watcher_starts_when_label_is_none(
+    github: Callable[..., FakeGitHub],
+    make_repo: Callable[..., Repo],
+    tmp_path: Path,
+) -> None:
+    """Without a configured label, the watcher never polls."""
+    fake = github([])
+    with labelling_early(checkout_in(tmp_path), make_repo(), None, "p") as (labelled):
+        assert fake.done.wait(0.02) is False
+    assert labelled == set()
+    assert fake.calls == 0
 
 
 class RunCase(NamedTuple):
     """An agent run's outcome, and what process_repo should do about it."""
 
-    pr: PullRequest | None
+    prs: list[PullRequest]
     labelled_early: set[int]
     pr_label: PullRequestLabel | None
     labelled_after: list[int]
@@ -384,19 +402,29 @@ class RunCase(NamedTuple):
     "case",
     [
         pytest.param(
-            RunCase(pull_request(4), set(), LABEL, [4], "project p: PR #4"),
+            RunCase([pull_request(4)], set(), LABEL, [4], "project p: PR #4"),
             id="labelled after the run",
         ),
         pytest.param(
-            RunCase(pull_request(4), {4}, LABEL, [], "project p: PR #4"),
+            RunCase([pull_request(4)], {4}, LABEL, [], "project p: PR #4"),
             id="already labelled while the agent ran",
         ),
         pytest.param(
-            RunCase(pull_request(4), set(), None, [], "project p: PR #4"),
+            RunCase(
+                [pull_request(4), pull_request(5)],
+                {4},
+                LABEL,
+                [5],
+                "project p: PRs #4, #5",
+            ),
+            id="multiple pull requests, partially labelled early",
+        ),
+        pytest.param(
+            RunCase([pull_request(4)], set(), None, [], "project p: PR #4"),
             id="no label configured",
         ),
         pytest.param(
-            RunCase(None, set(), LABEL, [], "project p: no PR (exit 0)"),
+            RunCase([], set(), LABEL, [], "project p: no PR (exit 0)"),
             id="no pull request",
         ),
     ],
@@ -408,7 +436,7 @@ def test_process_repo(
     capsys: pytest.CaptureFixture[str],
     case: RunCase,
 ) -> None:
-    """A run records its pull request and labels it unless the watcher did."""
+    """A run records its pull requests and labels any the watcher missed."""
     checkout = checkout_in(tmp_path)
     removed: list[Checkout] = []
     labels: list[int] = []
@@ -432,10 +460,10 @@ def test_process_repo(
         assert args == (repo, prompt, config, state, tmp_path / "project-p.log")
         return checkout
 
-    def agent_pass(*args: object) -> tuple[int, PullRequest | None, set[int]]:
+    def agent_pass(*args: object) -> tuple[int, list[PullRequest], set[int]]:
         """The scripted outcome of the agent's run."""
         assert args == (checkout, repo, prompt, config, "project p")
-        return 0, case.pr, case.labelled_early
+        return 0, case.prs, case.labelled_early
 
     monkeypatch.setattr(runner, "prepare_checkout", prepare_checkout)
     monkeypatch.setattr(runner, "agent_pass", agent_pass)
@@ -446,13 +474,13 @@ def test_process_repo(
     assert process_repo(repo, prompt, config, state, tmp_path) == case.summary
     assert labels == case.labelled_after
     assert logged(capsys) == (
-        [f"project p: open pull request {case.pr.url}"]
-        if case.pr
+        [f"project p: open pull request {pr.url}" for pr in case.prs]
+        if case.prs
         else ["project p: no pull request was opened; removing the worktree"]
     )
     pending = [entry.pr_number for entry in load_state().pending]
-    assert pending == ([case.pr.number] if case.pr else [])
-    assert removed == ([] if case.pr else [checkout])
+    assert pending == [pr.number for pr in case.prs]
+    assert removed == ([] if case.prs else [checkout])
 
 
 @pytest.mark.parametrize(
@@ -546,15 +574,25 @@ def test_agent_pass_runs_the_committed_prompt(
     """The agent gets the prompt file's text, then the run's pull request is found."""
     (tmp_path / "prompt.md").write_text("Update everything.")
     checkout = checkout_in(tmp_path)
-    found: list[tuple[Repo, str, dt.datetime]] = []
+    found: list[tuple[str, list[str]]] = []
 
-    def find_pr(repo: Repo, branch: str, started: dt.datetime) -> PullRequest:
+    def branch_prs(repo: str, branches: list[str]) -> list[PullRequest]:
         """Record the lookup, and find pull request 5."""
-        found.append((repo, branch, started))
-        return pull_request(5)
+        found.append((repo, branches))
+        return [pull_request(5)]
 
-    monkeypatch.setattr(runner, "find_pr", find_pr)
+    monkeypatch.setattr(runner, "branch_prs", branch_prs)
     monkeypatch.setattr(runner, "current_branch", lambda _checkout: "agent/branch")
+    monkeypatch.setattr(
+        runner,
+        "worktree_branches",
+        lambda _checkout: {"agent/branch", "agent/extra"},
+    )
+    monkeypatch.setattr(
+        checkouts,
+        "worktree_branches",
+        lambda _checkout: {"agent/branch", "agent/extra"},
+    )
     watched = spy(runner, "labelling_early")
     config.label = LABEL
     config.agent = Agent(
@@ -563,15 +601,35 @@ def test_agent_pass_runs_the_committed_prompt(
     )
     repo = Repo(owner="octo", name="project", default_branch="main")
     prompt = Prompt(name="p", path="prompt.md")
-    code, pr, labelled = runner.agent_pass(checkout, repo, prompt, config, "project p")
-    assert (code, pr, labelled) == (0, pull_request(5), set())
+    code, prs, labelled = runner.agent_pass(checkout, repo, prompt, config, "project p")
+    assert (code, prs, labelled) == (0, [pull_request(5)], set())
     assert checkout.log.read_text() == "Update everything.\n"
     assert checkout.final_branch == "agent/branch"
-    assert found == [(repo, "agent/branch", STARTED)]
-    assert watched.calls == [((checkout, repo, LABEL, "project p"), {})]
+    assert checkout.extra_branches == ["agent/extra"]
+    assert found == [
+        ("octo/project", ["agent/branch", "agent/extra", "chore/update-deps-1"]),
+    ]
+    assert watched.calls == [
+        ((checkout, repo, LABEL, "project p"), {}),
+    ]
     assert logged(capsys) == [
         f"project p: running agent in {tmp_path} (log: {tmp_path / 'run.log'})",
         "project p: agent exited with code 0",
+    ]
+
+
+def test_run_branches_includes_current_and_worktree_branches(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """run_branches unions recorded, current, and worktree-created branches."""
+    checkout = checkout_in(tmp_path)
+    monkeypatch.setattr(runner, "current_branch", lambda _c: "agent/current")
+    monkeypatch.setattr(runner, "worktree_branches", lambda _c: {"agent/extra"})
+    assert runner.run_branches(checkout) == [
+        "agent/current",
+        "agent/extra",
+        "chore/update-deps-1",
     ]
 
 
@@ -603,18 +661,25 @@ def test_process_repo_retains_the_checkout_when_the_agent_cannot_run(
 
 
 @pytest.mark.parametrize(
-    ("pr", "message"),
+    ("prs", "message"),
     [
         pytest.param(
-            None,
+            [],
             "agent exited with code 3; retained {worktree} for recovery",
             id="no pull request",
         ),
         pytest.param(
-            pull_request(4),
+            [pull_request(4)],
             "agent exited with code 3; tracking"
             " https://github.com/octo/project/pull/4 for cleanup",
             id="pull request",
+        ),
+        pytest.param(
+            [pull_request(4), pull_request(5)],
+            "agent exited with code 3; tracking"
+            " https://github.com/octo/project/pull/4,"
+            " https://github.com/octo/project/pull/5 for cleanup",
+            id="multiple pull requests",
         ),
     ],
 )
@@ -622,12 +687,12 @@ def test_process_repo_reports_a_failed_agent(
     config: Config,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    pr: PullRequest | None,
+    prs: list[PullRequest],
     message: str,
 ) -> None:
     """A failed agent's run fails, saying what happened to its work."""
     monkeypatch.setattr(runner, "prepare_checkout", lambda *_: checkout_in(tmp_path))
-    monkeypatch.setattr(runner, "agent_pass", lambda *_: (3, pr, set()))
+    monkeypatch.setattr(runner, "agent_pass", lambda *_: (3, prs, set()))
     monkeypatch.setattr(runner, "label_pr", lambda *_: True)
     repo = Repo(owner="octo", name="project", default_branch="main", prompts=("p",))
     with pytest.raises(RuntimeError) as error:
@@ -779,14 +844,14 @@ def test_only_successful_agents_complete_the_monthly_cadence(
     commands.install("caffeinate")
     config.label = None
     checkout = checkout_in(config.clone_root)
-    pr = pull_request(4) if has_pr else None
+    prs = [pull_request(4)] if has_pr else []
     removed: list[Checkout] = []
     monkeypatch.setattr(runner, "prepare_checkout", lambda *_args: checkout)
 
-    def agent_pass(*_args: object) -> tuple[int, PullRequest | None, set[int]]:
+    def agent_pass(*_args: object) -> tuple[int, list[PullRequest], set[int]]:
         """Model the agent switching to a branch of its own."""
         checkout.final_branch = "agent/own-branch"
-        return exit_code, pr, set()
+        return exit_code, prs, set()
 
     monkeypatch.setattr(runner, "agent_pass", agent_pass)
     monkeypatch.setattr(runner, "remove_checkout", removed.append)
@@ -832,3 +897,106 @@ def test_timeout_tolerates_an_agent_exiting_before_the_signal(
     monkeypatch.setattr(runner.os, "killpg", gone)
     agent = Agent(name="quick", command=[sys.executable, "-c", "pass"])
     assert run_agent(agent, tmp_path, "prompt", tmp_path / "run.log", 1) == -1
+
+
+def test_agent_env_preserves_existing_git_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """agent_env appends core.logAllRefUpdates=always after existing entries."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "user.name")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "Existing")
+    env = runner.agent_env()
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_KEY_0"] == "user.name"
+    assert env["GIT_CONFIG_VALUE_0"] == "Existing"
+    assert env["GIT_CONFIG_KEY_1"] == "core.logAllRefUpdates"
+    assert env["GIT_CONFIG_VALUE_1"] == "always"
+
+
+def test_run_agent_records_reflog_when_clone_disables_reflogs(
+    config: Config,
+    make_repo: Callable[..., Repo],
+    tmp_path: Path,
+) -> None:
+    """Agent branch switches are still recorded even when the clone disables reflogs."""
+    origin = tmp_path / "remote/octo/project.git"
+    clone = config.clone_root / "project"
+    git = ["git", "-c", "user.name=T", "-c", "user.email=t@t"]
+    subprocess.run(
+        [*git, "init", "--quiet", "--bare", "--initial-branch=main", origin],
+        check=True,
+    )
+    subprocess.run([*git, "clone", "--quiet", origin, clone], check=True)
+    (clone / "prompt.md").write_text("hi\n")
+    subprocess.run([*git, "-C", clone, "add", "prompt.md"], check=True)
+    subprocess.run([*git, "-C", clone, "commit", "--quiet", "-m", "init"], check=True)
+    subprocess.run([*git, "-C", clone, "push", "--quiet", "origin", "main"], check=True)
+    subprocess.run(
+        [*git, "-C", clone, "config", "core.logAllRefUpdates", "false"],
+        check=True,
+    )
+
+    checkout = checkouts.prepare_checkout(
+        make_repo(),
+        Prompt(name="p", path="prompt.md"),
+        config,
+        State(),
+        tmp_path / "run.log",
+    )
+    agent = Agent(
+        name="git-switcher",
+        command=[
+            sys.executable,
+            "-c",
+            (
+                "import subprocess; "
+                "subprocess.run(['git', 'switch', '-q', '-c', 'fix/one'], check=True); "
+                "subprocess.run(['git', 'switch', '-q', '-c', 'fix/two'], check=True)"
+            ),
+        ],
+    )
+    assert run_agent(agent, checkout.worktree, "p", checkout.log, 1) == 0
+    assert checkouts.worktree_branches(checkout) == {
+        checkout.branch,
+        "fix/one",
+        "fix/two",
+    }
+
+
+@pytest.mark.parametrize(
+    ("prs", "summary"),
+    [
+        pytest.param([], "project p: retained (exit 0)", id="no pr"),
+        pytest.param([pull_request(4)], "project p: PR #4", id="with pr"),
+    ],
+)
+def test_process_repo_retains_checkout_when_discovery_is_incomplete(
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    prs: list[PullRequest],
+    summary: str,
+) -> None:
+    """Keep recovery checkouts when missing reflogs leave unrecorded branches."""
+    root = config.clone_root
+    checkout = checkout_in(root)
+    removed: list[Checkout] = []
+    config.label = None
+    monkeypatch.setattr(runner, "prepare_checkout", lambda *_args: checkout)
+    monkeypatch.setattr(runner, "agent_pass", lambda *_args: (0, prs, set()))
+    monkeypatch.setattr(runner, "discovery_incomplete", lambda _c: True)
+    monkeypatch.setattr(runner, "remove_checkout", removed.append)
+    repo = Repo(owner="octo", name="project", default_branch="main", prompts=("p",))
+    assert (
+        process_repo(repo, Prompt(name="p", path="p.md"), config, State(), root)
+        == summary
+    )
+    assert removed == []
+    saved = load_state()
+    assert saved.recovery == [checkout]
+    assert [entry.pr_number for entry in saved.pending] == [pr.number for pr in prs]
+    assert (
+        f"project p: worktree reflog is empty; retaining {root}"
+        in capsys.readouterr().out
+    )
