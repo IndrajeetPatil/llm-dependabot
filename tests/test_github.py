@@ -2,7 +2,6 @@
 
 import datetime as dt
 import json
-from itertools import starmap
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -13,7 +12,6 @@ from llm_dependabot.github import (
     GitHubRepo,
     add_label,
     branch_prs,
-    find_prs,
     gh_json,
     has_prompt,
     owned_repos,
@@ -70,65 +68,6 @@ def pull_request(number: int, created: dt.datetime) -> dict[str, Any]:
         "state": "OPEN",
         "createdAt": created.isoformat(),
     }
-
-
-BEFORE: dt.datetime = STARTED - dt.timedelta(minutes=1)
-
-
-@pytest.mark.parametrize(
-    ("by_head", "recent", "expected"),
-    [
-        pytest.param(
-            [(3, STARTED), (5, STARTED)],
-            [],
-            [3, 5],
-            id="all on the run branch",
-        ),
-        pytest.param(
-            [],
-            [(7, BEFORE), (8, STARTED)],
-            [8],
-            id="opened since the run started",
-        ),
-        pytest.param(
-            [(5, STARTED)],
-            [(8, STARTED), (5, STARTED), (9, STARTED)],
-            [5, 8, 9],
-            id="deduplicated and sorted across branches",
-        ),
-        pytest.param([], [(7, BEFORE)], [], id="only older pull requests"),
-        pytest.param([], [], [], id="none at all"),
-    ],
-)
-def test_find_prs(
-    commands: FakeCommands,
-    by_head: list[tuple[int, dt.datetime]],
-    recent: list[tuple[int, dt.datetime]],
-    expected: list[int],
-) -> None:
-    """Every pull request on the run branches or opened since the run started."""
-    commands.on("gh", "--head", stdout=json.dumps(list(starmap(pull_request, by_head))))
-    commands.on(
-        "gh",
-        "--author",
-        stdout=json.dumps(list(starmap(pull_request, recent))),
-    )
-    found = find_prs("octo/project", ["chore/update-deps"], STARTED)
-    assert [pr.number for pr in found] == expected
-    base = [
-        "pr",
-        "list",
-        "-R",
-        "octo/project",
-        "--state",
-        "all",
-        "--json",
-        "number,url,state,createdAt",
-    ]
-    assert commands.calls("gh") == [
-        [*base, "--head", "chore/update-deps"],
-        [*base, "--author", "@me", "--limit", "20"],
-    ]
 
 
 @pytest.mark.parametrize(

@@ -685,7 +685,7 @@ def test_a_failed_final_lookup_preserves_agent_work_and_its_managed_clone(
         raise subprocess.CalledProcessError(1, "gh", stderr="offline")
 
     monkeypatch.setattr(runner, "run_agent", agent)
-    monkeypatch.setattr(runner, "find_prs", offline)
+    monkeypatch.setattr(runner, "branch_prs", offline)
     prompt = Prompt(name="p", path="README.md", cadence="monthly")
     repo = make_repo()
     assert runner.run_plan(config, "python", [(repo, prompt)]) == ["project p: failed"]

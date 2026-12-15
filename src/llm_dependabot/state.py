@@ -23,13 +23,17 @@ class Checkout(Strict):
     worktree: Path
     branch: str
     final_branch: str | None = None
+    extra_branches: list[str] = Field(default_factory=list)
     log: Path
     started: dt.datetime
 
     @property
     def recorded_branches(self) -> list[str]:
-        """The run's branch and, if the agent switched, the one it finished on."""
-        return sorted({self.branch, self.final_branch or self.branch})
+        """Every branch created for or during this run."""
+        branches = {self.branch, *self.extra_branches}
+        if self.final_branch is not None:
+            branches.add(self.final_branch)
+        return sorted(branches)
 
 
 class Pending(Checkout):

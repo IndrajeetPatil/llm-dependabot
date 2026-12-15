@@ -295,11 +295,10 @@ class FakeGitHub:
         self.labelled: list[int] = []
         self.done: threading.Event = threading.Event()
 
-    def find_prs(
+    def branch_prs(
         self,
         _repo: str,
-        _branches: object,
-        _started: dt.datetime,
+        _branches: list[str],
     ) -> list[PullRequest]:
         """Return or raise the next scripted result."""
         result = self.lookups[min(self.calls, len(self.lookups) - 1)]
@@ -333,7 +332,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeGitHub]:
         """Fake the lookups in order."""
         fake = FakeGitHub(list(lookups), target=target)
         monkeypatch.setattr(runner, "LABEL_POLL_SECONDS", 0.005)
-        monkeypatch.setattr(runner, "find_prs", fake.find_prs)
+        monkeypatch.setattr(runner, "branch_prs", fake.branch_prs)
         monkeypatch.setattr(runner, "label_pr", fake.label_pr)
         monkeypatch.setattr(runner, "current_branch", lambda checkout: checkout.branch)
         return fake
@@ -354,7 +353,9 @@ def test_the_watcher_labels_pull_requests_as_they_appear(
         [pull_request(9), pull_request(10)],
         target=2,
     )
-    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p") as labelled:
+    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p", set()) as (
+        labelled
+    ):
         assert fake.done.wait(5)
     assert labelled == {9, 10}
     assert fake.labelled == [9, 10]
@@ -368,7 +369,9 @@ def test_the_watcher_stops_when_the_agent_exits(
 ) -> None:
     """Leaving the block stops and joins the watcher, which labelled nothing."""
     fake = github([])
-    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p") as labelled:
+    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p", set()) as (
+        labelled
+    ):
         assert fake.done.wait(0.05) is False
     assert labelled == set()
     assert fake.labelled == []
@@ -382,7 +385,9 @@ def test_no_watcher_starts_when_label_is_none(
 ) -> None:
     """Without a configured label, the watcher never polls."""
     fake = github([])
-    with labelling_early(checkout_in(tmp_path), make_repo(), None, "p") as labelled:
+    with labelling_early(checkout_in(tmp_path), make_repo(), None, "p", set()) as (
+        labelled
+    ):
         assert fake.done.wait(0.02) is False
     assert labelled == set()
     assert fake.calls == 0
@@ -574,19 +579,24 @@ def test_agent_pass_runs_the_committed_prompt(
     """The agent gets the prompt file's text, then the run's pull request is found."""
     (tmp_path / "prompt.md").write_text("Update everything.")
     checkout = checkout_in(tmp_path)
-    found: list[tuple[str, list[str], dt.datetime]] = []
+    found: list[tuple[str, list[str]]] = []
 
-    def find_prs(
-        repo: str,
-        branches: list[str],
-        started: dt.datetime,
-    ) -> list[PullRequest]:
+    def branch_prs(repo: str, branches: list[str]) -> list[PullRequest]:
         """Record the lookup, and find pull request 5."""
-        found.append((repo, branches, started))
+        found.append((repo, branches))
         return [pull_request(5)]
 
-    monkeypatch.setattr(runner, "find_prs", find_prs)
+    branch_snapshots = iter([{"main"}, {"main", "agent/extra"}])
+    seen_clones: list[Path] = []
+
+    def fake_local_branches(clone: Path) -> set[str]:
+        """Record the clone passed to local_branches and return scripted branches."""
+        seen_clones.append(clone)
+        return next(branch_snapshots)
+
+    monkeypatch.setattr(runner, "branch_prs", branch_prs)
     monkeypatch.setattr(runner, "current_branch", lambda _checkout: "agent/branch")
+    monkeypatch.setattr(runner, "local_branches", fake_local_branches)
     watched = spy(runner, "labelling_early")
     config.label = LABEL
     config.agent = Agent(
@@ -599,11 +609,54 @@ def test_agent_pass_runs_the_committed_prompt(
     assert (code, prs, labelled) == (0, [pull_request(5)], set())
     assert checkout.log.read_text() == "Update everything.\n"
     assert checkout.final_branch == "agent/branch"
-    assert found == [("octo/project", ["agent/branch", "chore/update-deps-1"], STARTED)]
-    assert watched.calls == [((checkout, repo, LABEL, "project p"), {})]
+    assert checkout.extra_branches == ["agent/extra"]
+    assert seen_clones == [checkout.clone, checkout.clone]
+    assert found == [
+        ("octo/project", ["agent/branch", "agent/extra", "chore/update-deps-1"]),
+    ]
+    assert watched.calls == [
+        ((checkout, repo, LABEL, "project p", {"main"}), {}),
+    ]
     assert logged(capsys) == [
         f"project p: running agent in {tmp_path} (log: {tmp_path / 'run.log'})",
         "project p: agent exited with code 0",
+    ]
+
+
+def test_local_branches_reads_git_branches(
+    tmp_path: Path,
+    spy: Callable[[Any, str], Spy],
+) -> None:
+    """local_branches lists only refs/heads in a git repo, or empty if not git."""
+    exists = spy(Path, "exists")
+    assert runner.local_branches(tmp_path) == set()
+    assert exists.calls == [((tmp_path / ".git",), {})]
+
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "init", "--quiet", "--initial-branch=main", clone],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", clone, "commit", "--quiet", "--allow-empty", "-m", "init"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", clone, "branch", "feat/a"], check=True)
+    subprocess.run(["git", "-C", clone, "tag", "v1"], check=True)
+    sh = spy(runner, "sh")
+    assert runner.local_branches(clone) == {"feat/a", "main"}
+    assert sh.calls == [
+        (
+            (
+                "git",
+                "-C",
+                clone,
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads",
+            ),
+            {},
+        ),
     ]
 
 
