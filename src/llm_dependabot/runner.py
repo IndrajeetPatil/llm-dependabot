@@ -150,7 +150,11 @@ def labelling_early(
     def watch(pr_label: PullRequestLabel) -> None:
         while not stop.wait(LABEL_POLL_SECONDS):
             try:
-                prs = find_prs(repo, current_branch(checkout), checkout.started)
+                prs = find_prs(
+                    repo.full_name,
+                    {checkout.branch, current_branch(checkout)},
+                    checkout.started,
+                )
             except Exception as exc:  # ruff: ignore[blind-except] (retry at the next poll)
                 log(f"{label}: cannot look for the pull request yet: {exc}")
                 continue
@@ -192,7 +196,7 @@ def agent_pass(
         )
     log(f"{label}: agent exited with code {code}")
     checkout.final_branch = current_branch(checkout)
-    prs = find_prs(repo, checkout.final_branch, checkout.started)
+    prs = find_prs(repo.full_name, checkout.recorded_branches, checkout.started)
     return code, prs, labelled
 
 

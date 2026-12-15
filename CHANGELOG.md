@@ -12,8 +12,9 @@ All notable changes to llm-dependabot are recorded here. The format follows
   monthly prompts in `config.yaml`, and document it alongside `gsc-analysis`
   in the autonomous evolution guide.
 
-- Discover, label, track, and render every pull request opened during a single
-  agent run, keeping the shared worktree until all of its pull requests finish.
+- Discover, label, track, recover, and render every pull request opened during
+  a single agent run, keeping the shared worktree until all of its pull
+  requests finish.
 
 ### Fixed
 

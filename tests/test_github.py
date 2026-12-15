@@ -12,7 +12,7 @@ from llm_dependabot.config import PullRequestLabel
 from llm_dependabot.github import (
     GitHubRepo,
     add_label,
-    branch_pr,
+    branch_prs,
     find_prs,
     gh_json,
     has_prompt,
@@ -102,19 +102,18 @@ BEFORE: dt.datetime = STARTED - dt.timedelta(minutes=1)
 )
 def test_find_prs(
     commands: FakeCommands,
-    make_repo: Callable[..., Repo],
     by_head: list[tuple[int, dt.datetime]],
     recent: list[tuple[int, dt.datetime]],
     expected: list[int],
 ) -> None:
-    """Every pull request on the run branch or opened since the run started."""
+    """Every pull request on the run branches or opened since the run started."""
     commands.on("gh", "--head", stdout=json.dumps(list(starmap(pull_request, by_head))))
     commands.on(
         "gh",
         "--author",
         stdout=json.dumps(list(starmap(pull_request, recent))),
     )
-    found = find_prs(make_repo(), "chore/update-deps", STARTED)
+    found = find_prs("octo/project", ["chore/update-deps"], STARTED)
     assert [pr.number for pr in found] == expected
     base = [
         "pr",
@@ -135,21 +134,25 @@ def test_find_prs(
 @pytest.mark.parametrize(
     ("by_branch", "expected"),
     [
-        pytest.param({"a": [3], "b": [5, 4]}, 5, id="newest across branches"),
-        pytest.param({"a": [], "b": []}, None, id="none"),
+        pytest.param(
+            {"a": [3], "b": [5, 4, 3]},
+            [3, 4, 5],
+            id="sorted across branches",
+        ),
+        pytest.param({"a": [], "b": []}, [], id="none"),
     ],
 )
-def test_branch_pr(
+def test_branch_prs(
     commands: FakeCommands,
     by_branch: dict[str, list[int]],
-    expected: int | None,
+    expected: list[int],
 ) -> None:
-    """Each branch is listed in turn, and the newest pull request wins."""
+    """Each branch is listed in turn, deduplicating and sorting pull requests."""
     for branch, numbers in by_branch.items():
         prs = [pull_request(number, STARTED) for number in numbers]
         commands.on("gh", f"--head {branch}", stdout=json.dumps(prs))
-    found = branch_pr("octo/project", ["a", "b"])
-    assert (found.number if found else None) == expected
+    found = branch_prs("octo/project", ["a", "b"])
+    assert [pr.number for pr in found] == expected
     base = [
         "pr",
         "list",

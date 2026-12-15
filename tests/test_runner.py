@@ -297,8 +297,8 @@ class FakeGitHub:
 
     def find_prs(
         self,
-        _repo: Repo,
-        _branch: str,
+        _repo: str,
+        _branches: object,
         _started: dt.datetime,
     ) -> list[PullRequest]:
         """Return or raise the next scripted result."""
@@ -574,11 +574,15 @@ def test_agent_pass_runs_the_committed_prompt(
     """The agent gets the prompt file's text, then the run's pull request is found."""
     (tmp_path / "prompt.md").write_text("Update everything.")
     checkout = checkout_in(tmp_path)
-    found: list[tuple[Repo, str, dt.datetime]] = []
+    found: list[tuple[str, list[str], dt.datetime]] = []
 
-    def find_prs(repo: Repo, branch: str, started: dt.datetime) -> list[PullRequest]:
+    def find_prs(
+        repo: str,
+        branches: list[str],
+        started: dt.datetime,
+    ) -> list[PullRequest]:
         """Record the lookup, and find pull request 5."""
-        found.append((repo, branch, started))
+        found.append((repo, branches, started))
         return [pull_request(5)]
 
     monkeypatch.setattr(runner, "find_prs", find_prs)
@@ -595,7 +599,7 @@ def test_agent_pass_runs_the_committed_prompt(
     assert (code, prs, labelled) == (0, [pull_request(5)], set())
     assert checkout.log.read_text() == "Update everything.\n"
     assert checkout.final_branch == "agent/branch"
-    assert found == [(repo, "agent/branch", STARTED)]
+    assert found == [("octo/project", ["agent/branch", "chore/update-deps-1"], STARTED)]
     assert watched.calls == [((checkout, repo, LABEL, "project p"), {})]
     assert logged(capsys) == [
         f"project p: running agent in {tmp_path} (log: {tmp_path / 'run.log'})",

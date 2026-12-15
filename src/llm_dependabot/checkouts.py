@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from llm_dependabot.github import FINISHED_PR_STATES, branch_pr, pr_state
+from llm_dependabot.github import FINISHED_PR_STATES, find_prs, pr_state
 from llm_dependabot.paths import WORKTREE_ROOT
 from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Checkout, Pending, save_state
@@ -228,30 +228,35 @@ def recovery_work(checkout: Checkout) -> Work:
         return "local"
 
 
-def recovered_pr(checkout: Checkout) -> Pending | None:
-    """The checkout as a pending one, if its recorded branches have a pull request.
+def recovered_prs(checkout: Checkout) -> list[Pending]:
+    """Pending entries for every pull request an interrupted run opened.
 
-    A run interrupted after its agent opened a pull request, but before the
-    runner looked it up, leaves a recovery checkout whose work is already on
+    A run interrupted after its agent opened pull requests, but before the
+    runner looked them up, leaves a recovery checkout whose work is already on
     GitHub. A failed lookup keeps the checkout for recovery.
     """
     try:
-        pr = branch_pr(checkout.repo, checkout.recorded_branches)
+        prs = find_prs(checkout.repo, checkout.recorded_branches, checkout.started)
     except subprocess.CalledProcessError as exc:
-        log(f"{checkout.worktree}: cannot look up its pull request: {exc.stderr}")
-        return None
-    if pr is None:
-        return None
-    log(f"{checkout.worktree}: found {pr.url}; tracking it like any other")
-    return Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url)
+        log(f"{checkout.worktree}: cannot look up its pull requests: {exc.stderr}")
+        return []
+    if not prs:
+        return []
+    for pr in prs:
+        log(f"{checkout.worktree}: found {pr.url}; tracking it like any other")
+    return [
+        Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url)
+        for pr in prs
+    ]
 
 
 def sort_recovery(state: State) -> None:
-    """Remove recovery checkouts that hold no work, and track any with a PR.
+    """Remove recovery checkouts that hold no work, and track any with PRs.
 
     Removing empty ones keeps them from piling up. Tracking those whose only
-    work is a pushed branch with a pull request lets cleanup remove them once
-    it is merged or closed; local work is never put at risk that way.
+    work is pushed branches with pull requests lets cleanup remove them once
+    every pull request is merged or closed; local work is never put at risk
+    that way.
     """
     kept = []
     for checkout in state.recovery:
@@ -259,8 +264,8 @@ def sort_recovery(state: State) -> None:
         if work is None:
             log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
             remove_checkout(checkout)
-        elif work == "pushed" and (pending := recovered_pr(checkout)):
-            state.pending.append(pending)
+        elif work == "pushed" and (pending := recovered_prs(checkout)):
+            state.pending.extend(pending)
         else:
             kept.append(checkout)
     state.recovery = kept
