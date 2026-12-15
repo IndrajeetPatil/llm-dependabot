@@ -31,7 +31,7 @@ app = typer.Typer(
 )
 
 
-def show_version(value: bool) -> None:  # ruff: ignore[boolean-type-hint-positional-argument] (a Typer callback)
+def show_version(value: bool) -> None:  # ruff: ignore[boolean-annotated-positional-parameter] (a Typer callback)
     """Print the version and exit, for --version."""
     if value:
         typer.echo(f"llm-dependabot {__version__}")
