@@ -638,7 +638,20 @@ def test_local_branches_reads_git_branches(
         check=True,
     )
     subprocess.run(
-        ["git", "-C", clone, "commit", "--quiet", "--allow-empty", "-m", "init"],
+        [
+            "git",
+            "-C",
+            clone,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
         check=True,
     )
     subprocess.run(["git", "-C", clone, "branch", "feat/a"], check=True)
