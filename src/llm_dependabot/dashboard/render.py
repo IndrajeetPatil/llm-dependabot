@@ -47,7 +47,7 @@ def job_status(job: Job) -> tuple[str, str]:
         return "failed", f"exit {job.exit_code}"
     if job.problem is not None:
         return "muted", job.problem.partition(":")[0]
-    return "muted", "unknown" if job.finished else "running"
+    return "muted", "outcome not recorded" if job.finished else "running"
 
 
 def render_prs(prs: list[tuple[str, str]], final: dict[str, str]) -> tuple[str, str]:

@@ -25,6 +25,12 @@ is merged or closed.
 | `make install` | Reload the agents after editing the configuration |
 | `make self-update` | Pull merged changes into this checkout and reinstall (see [Setup](setup.md#update-llm-dependabot)) |
 
+The dashboard is a snapshot built from the logs when `make dashboard` runs;
+run it again to include later runs. A completed job marked **outcome not
+recorded** has no logged pull-request or no-pull-request result. Runs started
+by hand show their transcript files, but do not have the same outcome details
+as scheduled group runs.
+
 Except for `make clean-logs` and `make self-update`, each everyday target wraps
 the `llm-dependabot` CLI, which also works directly
 (`uv run llm-dependabot --help`).
