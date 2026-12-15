@@ -1653,6 +1653,7 @@ def test_nested_worktree_branches_and_work_are_tracked_without_owner_worktree(
     clone: Path,
     config: Config,
     make_repo: Callable[..., Repo],
+    spy: Callable[[Any, str], Spy],
     tmp_path: Path,
 ) -> None:
     """Additional worktrees created inside the checkout belong to the run."""
@@ -1697,7 +1698,12 @@ def test_nested_worktree_branches_and_work_are_tracked_without_owner_worktree(
     # Detached commit only in the nested worktree still counts as local work.
     git("-C", nested_wt, "switch", "--quiet", "--detach")
     git("-C", nested_wt, "commit", "--quiet", "--allow-empty", "-m", "nested local")
+    sh = spy(checkouts, "sh")
     assert checkouts.recovery_work(checkout) == "local"
+    assert (
+        ("git", "-C", nested_wt, "log", "--oneline", "HEAD", "--not", "--remotes"),
+        {},
+    ) in sh.calls
 
     checkouts.sync_branches(checkout)
     remove_checkout(checkout)
@@ -1747,6 +1753,7 @@ def test_disabled_reflog_with_unrecorded_branches_keeps_recovery_checkout(
     )
 
     capsys.readouterr()
+    assert checkouts.recovery_work(checkout) == "local"
     cleanup_finished(State(recovery=[checkout]))
     assert load_state().recovery == [checkout]
     assert checkout.worktree.exists()

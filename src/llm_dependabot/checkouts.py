@@ -101,8 +101,6 @@ def worktree_branches(checkout: Checkout) -> set[str]:
             if line.startswith("checkout: moving from "):
                 parts = line.split()
                 seen.update((parts[3], parts[5]))
-            elif line.startswith("Branch: renamed "):
-                seen.add(line.split()[-1].removeprefix("refs/heads/"))
     return (seen & heads) - set(checkout.baseline_branches)
 
 
