@@ -24,6 +24,7 @@ class Checkout(Strict):
     branch: str
     final_branch: str | None = None
     extra_branches: list[str] = Field(default_factory=list)
+    baseline_branches: list[str] = Field(default_factory=list)
     log: Path
     started: dt.datetime
 

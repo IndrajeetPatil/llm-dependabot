@@ -15,6 +15,8 @@ from llm_dependabot.checkouts import (
     cleanup_finished,
     prepare_checkout,
     remove_checkout,
+    sync_branches,
+    worktree_branches,
 )
 from llm_dependabot.github import add_label, branch_prs
 from llm_dependabot.paths import LOCK_FILE, LOG_DIR
@@ -127,21 +129,12 @@ def label_pr(
     return True
 
 
-def local_branches(clone: Path) -> set[str]:
-    """Every local branch name in `clone`, or empty when `clone` is absent."""
-    if not (clone / ".git").exists():
-        return set()
-    output = sh("git", "-C", clone, "for-each-ref", "--format=%(refname:short)",
-                "refs/heads")  # fmt: skip
-    return set(output.splitlines())
-
-
-def run_branches(checkout: Checkout, baseline: set[str]) -> list[str]:
-    """Every branch owned by this run, including ones created since `baseline`."""
+def run_branches(checkout: Checkout) -> list[str]:
+    """Every branch owned by this run, including ones created in its worktree."""
     return sorted({
         *checkout.recorded_branches,
         current_branch(checkout),
-        *(local_branches(checkout.clone) - baseline),
+        *worktree_branches(checkout),
     })
 
 
@@ -151,7 +144,6 @@ def labelling_early(
     repo: Repo,
     pr_label: PullRequestLabel | None,
     label: str,
-    baseline: set[str],
 ) -> Generator[set[int]]:
     """While the agent works, label its pull requests as soon as each exists.
 
@@ -169,7 +161,7 @@ def labelling_early(
     def watch(pr_label: PullRequestLabel) -> None:
         while not stop.wait(LABEL_POLL_SECONDS):
             try:
-                prs = branch_prs(repo.full_name, run_branches(checkout, baseline))
+                prs = branch_prs(repo.full_name, run_branches(checkout))
             except Exception as exc:  # ruff: ignore[blind-except] (retry at the next poll)
                 log(f"{label}: cannot look for the pull request yet: {exc}")
                 continue
@@ -200,9 +192,8 @@ def agent_pass(
     """
     # The prompt is passed verbatim, exactly as committed in the repository.
     text = (checkout.worktree / prompt.path).read_text()
-    baseline = local_branches(checkout.clone) - {checkout.branch}
     log(f"{label}: running agent in {checkout.worktree} (log: {checkout.log})")
-    with labelling_early(checkout, repo, config.label, label, baseline) as labelled:
+    with labelling_early(checkout, repo, config.label, label) as labelled:
         code = run_agent(
             config.agent,
             checkout.worktree,
@@ -212,10 +203,7 @@ def agent_pass(
         )
     log(f"{label}: agent exited with code {code}")
     checkout.final_branch = current_branch(checkout)
-    created = local_branches(checkout.clone) - baseline
-    checkout.extra_branches = sorted(
-        created - {checkout.branch, checkout.final_branch},
-    )
+    sync_branches(checkout)
     prs = branch_prs(repo.full_name, checkout.recorded_branches)
     return code, prs, labelled
 

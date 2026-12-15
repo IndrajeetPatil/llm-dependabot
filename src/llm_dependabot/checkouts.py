@@ -59,6 +59,57 @@ def remote_matches(clone: Path, repo: Repo) -> bool:
     return url.lower().removesuffix(".git").endswith(repo.full_name.lower())
 
 
+def local_branches(clone: Path) -> set[str]:
+    """Every local branch name in `clone`, or empty when `clone` is absent."""
+    if not (clone / ".git").exists():
+        return set()
+    output = sh("git", "-C", clone, "for-each-ref", "--format=%(refname:short)",
+                "refs/heads")  # fmt: skip
+    return set(output.splitlines())
+
+
+def worktree_branches(checkout: Checkout) -> set[str]:
+    """Local branches checked out or renamed in `checkout.worktree` during this run."""
+    if not checkout.worktree.exists() or not (heads := local_branches(checkout.clone)):
+        return set()
+    seen: set[str] = set()
+    if current := sh(
+        "git",
+        "-C",
+        checkout.worktree,
+        "branch",
+        "--show-current",
+        check=False,
+    ):
+        seen.add(current)
+    reflog = sh(
+        "git",
+        "-C",
+        checkout.worktree,
+        "reflog",
+        "show",
+        "HEAD",
+        "--format=%gs",
+        check=False,
+    )
+    for line in reflog.splitlines():
+        if line.startswith("checkout: moving from "):
+            seen.add(line.partition(" to ")[2])
+        elif line.startswith("Branch: renamed "):
+            seen.add(line.partition(" to ")[2].removeprefix("refs/heads/"))
+    return (seen & heads) - set(checkout.baseline_branches)
+
+
+def sync_branches(checkout: Checkout) -> None:
+    """Record extra local branches created in `checkout.worktree` during this run."""
+    known = {checkout.branch}
+    if checkout.final_branch is not None:
+        known.add(checkout.final_branch)
+    checkout.extra_branches = sorted(
+        (worktree_branches(checkout) | set(checkout.extra_branches)) - known,
+    )
+
+
 def prepare_checkout(
     repo: Repo,
     prompt: Prompt,
@@ -86,6 +137,7 @@ def prepare_checkout(
         save_state(state)
 
     sh("git", "-C", clone, "fetch", "--prune", "--quiet", "origin")
+    baseline = sorted(local_branches(clone))
     started = dt.datetime.now(dt.UTC).replace(microsecond=0)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
     checkout = Checkout(
@@ -93,6 +145,7 @@ def prepare_checkout(
         clone=clone,
         worktree=WORKTREE_ROOT / f"{repo.name}-{prompt.name}-{stamp}",
         branch=f"chore/{prompt.name}-{stamp}",
+        baseline_branches=baseline,
         log=log_path,
         started=started,
     )
@@ -260,6 +313,7 @@ def sort_recovery(state: State) -> None:
     """
     kept = []
     for checkout in state.recovery:
+        sync_branches(checkout)
         work = recovery_work(checkout)
         if work is None:
             log(f"{checkout.worktree}: recovery checkout holds no work; removing it")

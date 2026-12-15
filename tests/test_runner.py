@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, override
 import pytest
 import typer
 
-from llm_dependabot import runner
+from llm_dependabot import checkouts, runner
 from llm_dependabot.checkouts import SkipRepoError
 from llm_dependabot.config import Agent, Prompt, PullRequestLabel
 from llm_dependabot.github import PullRequest, Repo
@@ -353,9 +353,7 @@ def test_the_watcher_labels_pull_requests_as_they_appear(
         [pull_request(9), pull_request(10)],
         target=2,
     )
-    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p", set()) as (
-        labelled
-    ):
+    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p") as (labelled):
         assert fake.done.wait(5)
     assert labelled == {9, 10}
     assert fake.labelled == [9, 10]
@@ -369,9 +367,7 @@ def test_the_watcher_stops_when_the_agent_exits(
 ) -> None:
     """Leaving the block stops and joins the watcher, which labelled nothing."""
     fake = github([])
-    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p", set()) as (
-        labelled
-    ):
+    with labelling_early(checkout_in(tmp_path), make_repo(), LABEL, "p") as (labelled):
         assert fake.done.wait(0.05) is False
     assert labelled == set()
     assert fake.labelled == []
@@ -385,9 +381,7 @@ def test_no_watcher_starts_when_label_is_none(
 ) -> None:
     """Without a configured label, the watcher never polls."""
     fake = github([])
-    with labelling_early(checkout_in(tmp_path), make_repo(), None, "p", set()) as (
-        labelled
-    ):
+    with labelling_early(checkout_in(tmp_path), make_repo(), None, "p") as (labelled):
         assert fake.done.wait(0.02) is False
     assert labelled == set()
     assert fake.calls == 0
@@ -586,17 +580,18 @@ def test_agent_pass_runs_the_committed_prompt(
         found.append((repo, branches))
         return [pull_request(5)]
 
-    branch_snapshots = iter([{"main"}, {"main", "agent/extra"}])
-    seen_clones: list[Path] = []
-
-    def fake_local_branches(clone: Path) -> set[str]:
-        """Record the clone passed to local_branches and return scripted branches."""
-        seen_clones.append(clone)
-        return next(branch_snapshots)
-
     monkeypatch.setattr(runner, "branch_prs", branch_prs)
     monkeypatch.setattr(runner, "current_branch", lambda _checkout: "agent/branch")
-    monkeypatch.setattr(runner, "local_branches", fake_local_branches)
+    monkeypatch.setattr(
+        runner,
+        "worktree_branches",
+        lambda _checkout: {"agent/branch", "agent/extra"},
+    )
+    monkeypatch.setattr(
+        checkouts,
+        "worktree_branches",
+        lambda _checkout: {"agent/branch", "agent/extra"},
+    )
     watched = spy(runner, "labelling_early")
     config.label = LABEL
     config.agent = Agent(
@@ -610,12 +605,11 @@ def test_agent_pass_runs_the_committed_prompt(
     assert checkout.log.read_text() == "Update everything.\n"
     assert checkout.final_branch == "agent/branch"
     assert checkout.extra_branches == ["agent/extra"]
-    assert seen_clones == [checkout.clone, checkout.clone]
     assert found == [
         ("octo/project", ["agent/branch", "agent/extra", "chore/update-deps-1"]),
     ]
     assert watched.calls == [
-        ((checkout, repo, LABEL, "project p", {"main"}), {}),
+        ((checkout, repo, LABEL, "project p"), {}),
     ]
     assert logged(capsys) == [
         f"project p: running agent in {tmp_path} (log: {tmp_path / 'run.log'})",
@@ -623,53 +617,18 @@ def test_agent_pass_runs_the_committed_prompt(
     ]
 
 
-def test_local_branches_reads_git_branches(
+def test_run_branches_includes_current_and_worktree_branches(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    spy: Callable[[Any, str], Spy],
 ) -> None:
-    """local_branches lists only refs/heads in a git repo, or empty if not git."""
-    exists = spy(Path, "exists")
-    assert runner.local_branches(tmp_path) == set()
-    assert exists.calls == [((tmp_path / ".git",), {})]
-
-    clone = tmp_path / "clone"
-    subprocess.run(
-        ["git", "init", "--quiet", "--initial-branch=main", clone],
-        check=True,
-    )
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            clone,
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            "init",
-        ],
-        check=True,
-    )
-    subprocess.run(["git", "-C", clone, "branch", "feat/a"], check=True)
-    subprocess.run(["git", "-C", clone, "tag", "v1"], check=True)
-    sh = spy(runner, "sh")
-    assert runner.local_branches(clone) == {"feat/a", "main"}
-    assert sh.calls == [
-        (
-            (
-                "git",
-                "-C",
-                clone,
-                "for-each-ref",
-                "--format=%(refname:short)",
-                "refs/heads",
-            ),
-            {},
-        ),
+    """run_branches unions recorded, current, and worktree-created branches."""
+    checkout = checkout_in(tmp_path)
+    monkeypatch.setattr(runner, "current_branch", lambda _c: "agent/current")
+    monkeypatch.setattr(runner, "worktree_branches", lambda _c: {"agent/extra"})
+    assert runner.run_branches(checkout) == [
+        "agent/current",
+        "agent/extra",
+        "chore/update-deps-1",
     ]
 
 
