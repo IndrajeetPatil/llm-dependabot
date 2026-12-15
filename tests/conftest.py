@@ -73,12 +73,12 @@ def no_recovered_prs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Find no pull requests for any recovery checkout, without calling GitHub.
 
     pyproject.toml lists this fixture in usefixtures; tests of the lookup
-    patch checkouts.find_prs themselves.
+    patch checkouts.branch_prs themselves.
     """
     monkeypatch.setattr(
         checkouts,
-        "find_prs",
-        lambda *_args: [],
+        "branch_prs",
+        lambda _repo, _branches: [],
     )
 
 

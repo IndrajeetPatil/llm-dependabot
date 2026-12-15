@@ -889,30 +889,20 @@ def test_a_recovery_checkout_with_a_pull_request_is_tracked_as_pending(
     """An interrupted run's pull request is found, then cleaned up once finished."""
     push_the_branch(recovery.worktree, recovery.clone)
     recovery.final_branch = "agent/own-branch"
-    asked: list[tuple[str, list[str], dt.datetime]] = []
+    asked: list[tuple[str, list[str]]] = []
 
-    def find_prs(
-        repo: str,
-        branches: list[str],
-        started: dt.datetime,
-    ) -> list[PullRequest]:
+    def branch_prs(repo: str, branches: list[str]) -> list[PullRequest]:
         """Find pull request 9 for the checkout's branches."""
-        asked.append((repo, branches, started))
+        asked.append((repo, branches))
         return [recovery_pr(pr_state)]
 
-    monkeypatch.setattr(checkouts, "find_prs", find_prs)
+    monkeypatch.setattr(checkouts, "branch_prs", branch_prs)
     monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _number: pr_state)
     capsys.readouterr()
 
     cleanup_finished(State(recovery=[recovery]))
 
-    assert asked == [
-        (
-            "octo/project",
-            sorted([recovery.branch, "agent/own-branch"]),
-            recovery.started,
-        ),
-    ]
+    assert asked == [("octo/project", sorted([recovery.branch, "agent/own-branch"]))]
     tracked = pr_state == "OPEN"
     pending = Pending(
         **recovery.model_dump(),
@@ -948,7 +938,7 @@ def test_a_recovery_checkout_with_multiple_pull_requests_retains_worktree(
         for number in (9, 10)
     ]
     states = {9: "MERGED", 10: "OPEN"}
-    monkeypatch.setattr(checkouts, "find_prs", lambda *_args: prs)
+    monkeypatch.setattr(checkouts, "branch_prs", lambda *_args: prs)
     monkeypatch.setattr(checkouts, "pr_state", lambda _repo, number: states[number])
 
     cleanup_finished(State(recovery=[recovery]))
@@ -979,17 +969,13 @@ def test_a_recovery_checkout_without_a_pull_request_is_kept(
         push_the_branch(checkout.worktree, clone)
     offline = with_work[0]
 
-    def find_prs(
-        _repo: str,
-        branches: list[str],
-        _started: dt.datetime,
-    ) -> list[PullRequest]:
+    def branch_prs(_repo: str, branches: list[str]) -> list[PullRequest]:
         """Fail for the first checkout and find nothing for the second."""
         if branches == offline.recorded_branches:
             raise subprocess.CalledProcessError(1, "gh", stderr="offline")
         return []
 
-    monkeypatch.setattr(checkouts, "find_prs", find_prs)
+    monkeypatch.setattr(checkouts, "branch_prs", branch_prs)
     capsys.readouterr()
     cleanup_finished(State(recovery=with_work))
     assert load_state().recovery == with_work
@@ -1037,11 +1023,11 @@ def test_local_work_is_kept_whatever_its_pull_request(
     push_the_branch(recovery.worktree, clone)
     act(recovery.worktree, clone, no_processes)
 
-    def find_prs(*_args: object) -> list[PullRequest]:
+    def branch_prs(*_args: object) -> list[PullRequest]:
         """Fail the test: local work must not be looked up."""
         raise AssertionError
 
-    monkeypatch.setattr(checkouts, "find_prs", find_prs)
+    monkeypatch.setattr(checkouts, "branch_prs", branch_prs)
     cleanup_finished(State(recovery=[recovery]))
     assert load_state().recovery == [recovery]
     assert load_state().pending == []
@@ -1056,11 +1042,11 @@ def test_a_recovery_checkout_of_a_deleted_clone_is_not_looked_up(
     """A worktree that outlived its clone stays, since cleanup cannot remove it."""
     shutil.rmtree(clone)
 
-    def find_prs(*_args: object) -> list[PullRequest]:
+    def branch_prs(*_args: object) -> list[PullRequest]:
         """Fail the test: nothing should be looked up."""
         raise AssertionError
 
-    monkeypatch.setattr(checkouts, "find_prs", find_prs)
+    monkeypatch.setattr(checkouts, "branch_prs", branch_prs)
     cleanup_finished(State(recovery=[recovery]))
     assert load_state().recovery == [recovery]
     assert load_state().pending == []

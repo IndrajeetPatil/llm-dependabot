@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from llm_dependabot.github import FINISHED_PR_STATES, find_prs, pr_state
+from llm_dependabot.github import FINISHED_PR_STATES, branch_prs, pr_state
 from llm_dependabot.paths import WORKTREE_ROOT
 from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Checkout, Pending, save_state
@@ -236,7 +236,7 @@ def recovered_prs(checkout: Checkout) -> list[Pending]:
     GitHub. A failed lookup keeps the checkout for recovery.
     """
     try:
-        prs = find_prs(checkout.repo, checkout.recorded_branches, checkout.started)
+        prs = branch_prs(checkout.repo, checkout.recorded_branches)
     except subprocess.CalledProcessError as exc:
         log(f"{checkout.worktree}: cannot look up its pull requests: {exc.stderr}")
         return []
