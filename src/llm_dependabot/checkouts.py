@@ -230,16 +230,17 @@ def find_work(checkout: Checkout) -> Work:
     branches = set(checkout.recorded_branches)
     revisions = []
     for wt in run_worktrees(checkout):
-        git = ("git", "-C", wt)
-        if sh(*git, *STATUS):
+        wt_git = ("git", "-C", wt)
+        if sh(*wt_git, *STATUS):
             return "local"
         # The agent may have committed on a detached HEAD, or on a branch it
         # switched to before an interruption could record it as final_branch.
-        if current := sh(*git, "branch", "--show-current"):
+        if current := sh(*wt_git, "branch", "--show-current"):
             branches.add(current)
         if wt == checkout.worktree:
+            git = wt_git
             revisions.append("HEAD")
-        elif sh(*git, "log", "--oneline", "HEAD", "--not", "--remotes"):
+        elif sh(*wt_git, "log", "--oneline", "HEAD", "--not", "--remotes"):
             return "local"
     names = sorted(branches)
     # Stashes are shared by all of a clone's worktrees; keep only the run's.
@@ -424,7 +425,7 @@ def cleanup_finished(state: State) -> None:
             finished.append(entry)
         else:
             remaining.append(entry)
-    in_use = {entry.worktree for entry in remaining}
+    in_use = {entry.worktree for entry in [*remaining, *state.recovery]}
     for entry in finished:
         if entry.worktree not in in_use:
             remove_checkout(entry)

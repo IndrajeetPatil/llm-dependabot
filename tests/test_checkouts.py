@@ -1688,6 +1688,12 @@ def test_nested_worktree_branches_and_work_are_tracked_without_owner_worktree(
     git("-C", nested_wt, "push", "--quiet", "origin", "HEAD")
     assert checkouts.recovery_work(checkout) == "pushed"
 
+    # Detached commit in primary worktree with clean nested worktree is still local.
+    git("-C", checkout.worktree, "switch", "--quiet", "--detach")
+    git("-C", checkout.worktree, "commit", "--quiet", "--allow-empty", "-m", "primary")
+    assert checkouts.recovery_work(checkout) == "local"
+    git("-C", checkout.worktree, "switch", "--quiet", checkout.branch)
+
     # Detached commit only in the nested worktree still counts as local work.
     git("-C", nested_wt, "switch", "--quiet", "--detach")
     git("-C", nested_wt, "commit", "--quiet", "--allow-empty", "-m", "nested local")
@@ -1747,3 +1753,35 @@ def test_disabled_reflog_with_unrecorded_branches_keeps_recovery_checkout(
     assert f"{checkout.worktree}: worktree reflog is empty; keeping it" in (
         capsys.readouterr().out
     )
+
+
+def test_cleanup_keeps_shared_worktree_while_recovery_checkout_remains(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A merged pending PR does not delete a worktree also kept for recovery."""
+    git("-C", clone, "config", "core.logAllRefUpdates", "false")
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    git("-C", checkout.worktree, "switch", "--quiet", "-c", "fix/hidden")
+    git("-C", checkout.worktree, "switch", "--quiet", "-c", "fix/final")
+    pending = Pending(
+        **checkout.model_dump(),
+        pr_number=5,
+        pr_url="https://github.com/octo/project/pull/5",
+    )
+    monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _num: "MERGED")
+
+    cleanup_finished(State(pending=[pending], recovery=[checkout]))
+
+    saved = load_state()
+    assert saved.pending == []
+    assert saved.recovery == [checkout]
+    assert checkout.worktree.exists()
