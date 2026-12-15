@@ -82,21 +82,10 @@ def worktree_branches(checkout: Checkout) -> set[str]:
         check=False,
     ):
         seen.add(current)
-    reflog = sh(
-        "git",
-        "-C",
-        checkout.worktree,
-        "reflog",
-        "show",
-        "HEAD",
-        "--format=%gs",
-        check=False,
-    )
+    reflog = sh("git", "-C", checkout.worktree, "reflog", "--format=%gs", check=False)
     for line in reflog.splitlines():
-        if line.startswith("checkout: moving from "):
-            seen.add(line.partition(" to ")[2])
-        elif line.startswith("Branch: renamed "):
-            seen.add(line.partition(" to ")[2].removeprefix("refs/heads/"))
+        if line.startswith(("checkout: moving from ", "Branch: renamed ")):
+            seen.add(line.split()[-1].removeprefix("refs/heads/"))
     return (seen & heads) - set(checkout.baseline_branches)
 
 

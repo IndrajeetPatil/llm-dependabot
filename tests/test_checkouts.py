@@ -1387,6 +1387,7 @@ def test_worktree_branches_tracks_only_worktree_branches_beyond_baseline(
     clone: Path,
     config: Config,
     make_repo: Callable[..., Repo],
+    spy: Callable[[Any, str], Spy],
     tmp_path: Path,
 ) -> None:
     """Branches checked out or renamed in the worktree count; owner branches do not."""
@@ -1418,6 +1419,21 @@ def test_worktree_branches_tracks_only_worktree_branches_beyond_baseline(
         )
         == set()
     )
+    non_git_wt = tmp_path / "plain-wt"
+    non_git_wt.mkdir()
+    assert (
+        checkouts.worktree_branches(
+            Checkout(
+                repo="octo/project",
+                clone=clone,
+                worktree=non_git_wt,
+                branch="b",
+                log=tmp_path / "l",
+                started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+            ),
+        )
+        == set()
+    )
 
     checkout = prepare_checkout(
         make_repo(),
@@ -1437,7 +1453,26 @@ def test_worktree_branches_tracks_only_worktree_branches_beyond_baseline(
     git("-C", checkout.worktree, "branch", "-m", "fix/renamed")
     git("-C", checkout.worktree, "switch", "--quiet", "--detach")
 
+    sh = spy(checkouts, "sh")
     assert checkouts.worktree_branches(checkout) == {"fix/issue-1", "fix/renamed"}
+    assert sh.calls == [
+        (
+            (
+                "git",
+                "-C",
+                clone,
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads",
+            ),
+            {},
+        ),
+        (
+            ("git", "-C", checkout.worktree, "branch", "--show-current"),
+            {"check": False},
+        ),
+        (("git", "-C", checkout.worktree, "reflog", "--format=%gs"), {"check": False}),
+    ]
 
 
 def test_worktree_branches_reads_current_branch_without_reflog(
