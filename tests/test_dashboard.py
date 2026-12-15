@@ -199,7 +199,11 @@ def test_only_the_latest_run_of_a_running_group_is_in_progress(
         pytest.param({"exit_code": 2}, ("failed", "exit 2"), id="non-zero exit"),
         pytest.param({"problem": "skipped: busy"}, ("muted", "skipped"), id="skipped"),
         pytest.param({}, ("muted", "running"), id="running"),
-        pytest.param({"finished": AT}, ("muted", "unknown"), id="finished, no outcome"),
+        pytest.param(
+            {"finished": AT},
+            ("muted", "outcome not recorded"),
+            id="finished, no outcome",
+        ),
     ],
 )
 def test_job_status(fields: dict[str, object], status: tuple[str, str]) -> None:
