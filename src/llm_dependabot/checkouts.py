@@ -264,6 +264,7 @@ def recovery_work(checkout: Checkout) -> Work:
         log(f"{checkout.worktree}: {reason}, so keeping it")
         return "local"
     try:
+        sync_branches(checkout)
         return find_work(checkout)
     except subprocess.CalledProcessError as exc:
         log(f"{checkout.worktree}: cannot inspect it, so keeping it: {exc.stderr}")
@@ -302,7 +303,6 @@ def sort_recovery(state: State) -> None:
     """
     kept = []
     for checkout in state.recovery:
-        sync_branches(checkout)
         work = recovery_work(checkout)
         if work is None:
             log(f"{checkout.worktree}: recovery checkout holds no work; removing it")

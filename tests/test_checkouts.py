@@ -1076,6 +1076,25 @@ def test_recovery_work_commands(
     check: dict[str, bool] = {}
     assert sh.calls == [
         (("lsof", "-a", "-d", "cwd", "-Fn"), check),
+        (
+            (
+                "git",
+                "-C",
+                checkout.clone,
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads",
+            ),
+            check,
+        ),
+        (
+            (*git_in, "branch", "--show-current"),
+            {"check": False},
+        ),
+        (
+            (*git_in, "reflog", "--format=%gs"),
+            {"check": False},
+        ),
         ((*git_in, *checkouts.STATUS), check),
         ((*git_in, "branch", "--show-current"), check),
         ((*git_in, "stash", "list", "--format=%gs"), check),
@@ -1558,3 +1577,49 @@ def test_interrupted_multi_pr_run_recovers_worktree_branches_not_owner_branches(
         "main",
         "owner/wip",
     ]
+
+
+def test_corrupt_clone_config_keeps_recovery_checkout_and_cleans_others(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """A branch-discovery git error keeps that checkout and cleans up the rest."""
+    broken = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "broken.log",
+    )
+    other = clone.parent / "other"
+    other_origin = tmp_path / "other-origin.git"
+    other_wt = clone.parent / "other-wt"
+    git("init", "--quiet", "--bare", "--initial-branch=main", other_origin)
+    git("init", "--quiet", "--initial-branch=main", other)
+    git("-C", other, "commit", "--quiet", "--allow-empty", "-m", "init")
+    git("-C", other, "remote", "add", "origin", other_origin)
+    git("-C", other, "push", "--quiet", "origin", "main")
+    clean = Checkout(
+        repo="octo/other",
+        clone=other,
+        worktree=other_wt,
+        branch="chore/clean",
+        baseline_branches=["main"],
+        log=tmp_path / "clean.log",
+        started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
+    )
+    git("-C", other, "worktree", "add", "--quiet", "--no-track", "-b", "chore/clean",
+        other_wt, "origin/main")  # fmt: skip
+    (clone / ".git" / "config").write_text("[invalid\n")
+    capsys.readouterr()
+
+    cleanup_finished(State(recovery=[broken, clean]))
+
+    assert load_state().recovery == [broken]
+    assert not other_wt.exists()
+    out = capsys.readouterr().out
+    assert f"{broken.worktree}: cannot inspect it, so keeping it: " in out
+    assert f"{clean.worktree}: recovery checkout holds no work; removing it" in out
