@@ -191,6 +191,11 @@ python-version = "3.14"
 # The CLI runs only on macOS; check it against macOS APIs on any runner.
 python-platform = "darwin"
 
+[tool.ty.src]
+# hextools/sticker.py is a standalone uv script whose dependencies are not in
+# the project environment; `make typecheck` checks it with `uv check --script`.
+exclude = ["hextools/"]
+
 [tool.ty.rules]
 # Enable every current diagnostic, including soundness and suppression checks that
 # ty leaves disabled by default. The dev group pins ty in uv.lock, so new rules

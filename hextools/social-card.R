@@ -2,8 +2,8 @@ library(magick)
 
 # The GitHub social preview card (Settings > General > Social preview):
 # 1280 x 640 on paper, with the hex sticker on the right and the title,
-# tagline, and URL on the left. Run hextools/script.R first so the sticker is
-# current. Needs the Fraunces and Hanken Grotesk fonts installed.
+# tagline, and URL on the left. Run hextools/sticker.py first so the sticker
+# is current. Needs the Fraunces and Hanken Grotesk fonts installed.
 
 width <- 1280
 height <- 640

@@ -55,7 +55,8 @@ the other modules.
 
 - **[ty](https://docs.astral.sh/ty/)** type-checks against the project's own
   environment, and **[pyrefly](https://pyrefly.org)** requires complete
-  strict type coverage.
+  strict type coverage. The hex sticker script, `hextools/sticker.py`, has its
+  own inline dependencies, so `uv check --script` type-checks it instead.
 
 - **[unref](https://github.com/Apakottur/unref)** finds unused code, and
   **[deptry](https://deptry.com)** checks that `pyproject.toml` declares
@@ -282,7 +283,8 @@ with their prompts recorded in [images/README.md](https://github.com/IndrajeetPa
 
 ## Hex sticker and app icon
 
-[`hextools/`](https://github.com/IndrajeetPatil/llm-dependabot/tree/main/hextools) holds the sticker artwork and the R scripts that
-render `docs/images/logo.png`, the LLM Dependabot app icon, `app/icon.png`,
-and the social preview card, `docs/images/social-card.png`. See
+[`hextools/`](https://github.com/IndrajeetPatil/llm-dependabot/tree/main/hextools) holds the sticker artwork, a uv script that
+renders `docs/images/logo.png`, the LLM Dependabot app icon, `app/icon.png`,
+and the favicon, and an R script that renders the social preview card,
+`docs/images/social-card.png`. See
 [its README](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/hextools/README.md).

@@ -82,7 +82,7 @@ paper, ink, hairlines, and one accent.
   `accent-light` beside it for the language model.
 - **Frame:** white fill and an accent border, as on the other project stickers.
 - **Type:** the package name in Rubik, ink, centred above the artwork; the
-  documentation site URL in small grey type along the lower-right edge.
+  documentation site URL in small grey Aller along the lower-right edge.
 - **Icon:** the same sticker centred on a transparent square, so the app is
   recognisable in Full Disk Access next to the sticker in the README.
 - Keep the drawing flat: no shadows, gradients, texture, or emoji.
