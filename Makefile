@@ -48,9 +48,8 @@ self-update: ## Pull merged changes into this checkout, then reinstall the app a
 	$(CLI) install
 
 update-deps: ## Upgrade the locked dependencies, the hook script's lock, and the prek hook revisions
-	uv lock --upgrade
+	uv sync --upgrade
 	uv lock --upgrade --script hooks/check_private_names.py
-	uv sync --locked
 	prek update
 
 ##@ Schedule
