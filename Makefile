@@ -47,9 +47,10 @@ self-update: ## Pull merged changes into this checkout, then reinstall the app a
 	@brew bundle check --no-upgrade >/dev/null || brew bundle install --no-upgrade
 	$(CLI) install
 
-update-deps: ## Upgrade the locked dependencies, the hook script's lock, and the prek hook revisions
+update-deps: ## Upgrade the locked dependencies, the standalone scripts' locks, and the prek hook revisions
 	uv sync --upgrade
 	uv lock --upgrade --script hooks/check_private_names.py
+	uv lock --upgrade --script hextools/sticker.py
 	prek update
 
 ##@ Schedule
@@ -107,9 +108,12 @@ format-check: ## Check formatting with ruff
 
 typecheck: ## Type-check with ty against the project's environment
 	uv run --locked ty check
+	uv check --preview-features check-command --script hextools/sticker.py
 
+# hextools/sticker.py is a standalone uv script whose dependencies are not in
+# the project environment; typecheck checks it with `uv check --script`.
 typecoverage: ## Require complete strict type coverage with pyrefly
-	uv run --locked pyrefly coverage check --fail-under 100 --strict
+	uv run --locked pyrefly coverage check --fail-under 100 --strict --extend-project-excludes 'hextools/**'
 
 test: ## Run the pytest suite, requiring full line and branch coverage
 	uv run --locked coverage run -m pytest
@@ -133,6 +137,7 @@ deadcode: ## Find unused code with unref
 
 audit: ## Check dependencies for known vulnerabilities (uv audit) and declarations (deptry)
 	uv audit --preview-features audit-command --script hooks/check_private_names.py
+	uv audit --preview-features audit-command --script hextools/sticker.py
 	uv audit --preview-features audit-command --locked
 	uv run --locked deptry src
 
