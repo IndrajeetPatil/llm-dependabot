@@ -5,7 +5,8 @@ start from them. The rules are in [DESIGN.md](../../DESIGN.md#documentation-illu
 and the [documentation-illustrations skill](../../.agents/skills/documentation-illustrations/SKILL.md)
 explains how to write a prompt.
 
-The hex sticker is drawn by hand; see [hextools](../../hextools/README.md).
+The hex sticker is rendered from vector artwork by a script; see
+[hextools](../../hextools/README.md).
 
 ## Catalogue
 
