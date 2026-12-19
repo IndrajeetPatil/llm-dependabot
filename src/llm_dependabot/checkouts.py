@@ -4,7 +4,7 @@ import datetime as dt
 import shutil
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from llm_dependabot.github import FINISHED_PR_STATES, branch_prs, pr_state
 from llm_dependabot.paths import WORKTREE_ROOT
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 # Local work must stay; pushed work may be on GitHub as a pull request.
 type Work = Literal["local", "pushed"] | None
+PUSHED: Final = "pushed"
 
 
 class SkipRepoError(Exception):
@@ -251,7 +252,7 @@ def find_work(checkout: Checkout) -> Work:
     if revisions and sh(*git, *unpushed):
         return "local"
     if sh(*git, "for-each-ref", *(f"refs/remotes/origin/{b}" for b in names)):
-        return "pushed"
+        return PUSHED
     return None
 
 
@@ -345,7 +346,7 @@ def sort_recovery(state: State) -> None:
         if work is None:
             log(f"{checkout.worktree}: recovery checkout holds no work; removing it")
             remove_checkout(checkout)
-        elif work == "pushed" and (pending := recovered_prs(checkout)):
+        elif work == PUSHED and (pending := recovered_prs(checkout)):
             state.pending.extend(pending)
         else:
             kept.append(checkout)

@@ -17,6 +17,16 @@ from pathlib import Path
 import yaml
 
 PRIVATE_FILE = Path(__file__).resolve().parent.parent / "private.yaml"
+# The file git hands the commit-msg stage.
+COMMIT_MESSAGE_FILE = "COMMIT_EDITMSG"
+
+
+def read_lines(path: Path) -> list[str]:
+    """The lines of a text file; none for a binary or deleted file."""
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError, FileNotFoundError:
+        return []
 
 
 def main(paths: list[str]) -> int:
@@ -37,12 +47,8 @@ def main(paths: list[str]) -> int:
             print(f"{raw}: private.yaml must never be committed")
             failed = True
             continue
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except UnicodeDecodeError, FileNotFoundError:
-            continue
-        for number, line in enumerate(lines, start=1):
-            if line.startswith("#") and path.name == "COMMIT_EDITMSG":
+        for number, line in enumerate(read_lines(path), start=1):
+            if line.startswith("#") and path.name == COMMIT_MESSAGE_FILE:
                 continue  # git's commented-out template lines
             if match := pattern.search(line):
                 print(f"{raw}:{number}: names private repository {match[0]!r}")

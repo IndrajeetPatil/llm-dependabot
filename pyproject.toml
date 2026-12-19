@@ -173,7 +173,7 @@ combine-as-imports = true
 known-first-party = ["llm_dependabot"]
 
 [tool.ruff.lint.flake8-tidy-imports]
-ban-relative-imports = "parents"
+ban-relative-imports = "all"
 
 [tool.ruff.lint.flake8-type-checking]
 strict = true
@@ -182,9 +182,25 @@ runtime-evaluated-base-classes = [
   "llm_dependabot.config.Strict",
 ]
 
+[tool.ruff.lint.flake8-bandit]
+check-typed-exception = true
+
+[tool.ruff.lint.pylint]
+allow-magic-value-types = []
+max-args = 5
+max-bool-expr = 3
+max-branches = 9
+max-locals = 14
+max-nested-blocks = 4
+max-positional-args = 5
+max-public-methods = 5
+max-returns = 6
+max-statements = 30
+
 [tool.ruff.format]
 preview = true
 docstring-code-format = true
+skip-magic-trailing-comma = false
 
 [tool.rumdl.per-file-ignores]
 "DESIGN.md" = ["MD025"]
