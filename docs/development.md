@@ -177,12 +177,13 @@ make docs-serve      # preview the documentation site locally
 
 The hooks in [`prek.toml`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/prek.toml)
 run Ruff and ty, lint the workflows with actionlint and audit them with zizmor,
-lint Markdown with rumdl, check spelling with typos, verify the workflow
-lockfile, scan staged changes with Gitleaks, check commit messages against
-Conventional Commits, tidy whitespace, validate YAML, TOML, and JSON, verify
-VCS permalinks and exclude patterns, block direct commits to `main` and
-submodules, and guard against case conflicts, illegal Windows filenames,
-broken or destroyed symlinks, missing shebangs, private keys, large files, and
+lint Markdown with rumdl, format and lint TOML with Tombi, lint YAML with
+ryl, check spelling with typos, verify the workflow lockfile, scan staged
+changes with Gitleaks, check commit messages against Conventional Commits,
+tidy whitespace, validate YAML, TOML, and JSON, verify VCS permalinks and
+exclude patterns, block direct commits to `main` and submodules, and guard
+against case conflicts, illegal Windows filenames, broken or destroyed
+symlinks, missing shebangs, private keys, large files, and
 merge-conflict markers. CI runs every pre-commit hook in `prek.toml` with no
 `SKIP` list, installing the pinned `gh-actions-lock` extension when it is
 missing. A local hook,

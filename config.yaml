@@ -61,7 +61,9 @@ agent:
     - "{timeout_hours}h"
     - -p
     - "{prompt}"
-  check: [agy, models]
+  check:
+    - agy
+    - models
 
 # Upper bound for one repository's agent run.
 agent_timeout_hours: 4
@@ -83,23 +85,33 @@ label:
 
 groups:
   - name: web
-    languages: [TypeScript, JavaScript, Astro, Svelte, Vue, HTML, CSS]
+    languages:
+      - TypeScript
+      - JavaScript
+      - Astro
+      - Svelte
+      - Vue
+      - HTML
+      - CSS
     weekday: Monday
     time: "11:00"
 
   - name: python
-    languages: [Python]
+    languages:
+      - Python
     weekday: Tuesday
     time: "11:00"
 
   - name: workflows
-    languages: ["*"]
+    languages:
+      - "*"
     weekday: Wednesday
     time: "11:00"
 
   # R packages update monthly, so they run on the first Thursday of the month.
   - name: r
-    languages: [R]
+    languages:
+      - R
     weekday: Thursday
     time: "11:00"
     cadence:

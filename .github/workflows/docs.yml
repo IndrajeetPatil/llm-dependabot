@@ -4,9 +4,11 @@ name: Docs
 # from main; start it by hand to redeploy.
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   pull_request:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
