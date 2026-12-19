@@ -43,6 +43,10 @@ the PR merges.
   successful exits towards cadence. Exercise processes that ignore graceful
   termination in timeout tests and preserve recovery work in cleanup tests.
 
+- Lists sit one entry per line. Tombi (`tombi.toml`) formats TOML and keeps
+  an array expanded when its last item has a trailing comma; ryl
+  (`.ryl.toml`) forbids YAML flow sequences and mappings such as `[main]`.
+
 - Use the Makefile targets: run `make check` and `make hooks` before
   committing, and `make docs` for documentation changes. Use `make help` to
   discover targets and `uv run pytest -k NAME` for focused test runs.

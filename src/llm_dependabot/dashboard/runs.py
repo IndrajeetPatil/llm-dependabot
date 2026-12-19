@@ -20,6 +20,10 @@ RUN_FOLDER = re.compile(r"(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)-(.+)")
 PR_EVENT = re.compile(r"(open|merged|closed) pull request (https://\S+/pull/\d+)")
 PR_FINISHED = re.compile(r"(\S+/\S+)#(\d+) is (merged|closed); cleaning up")
 EXIT_EVENT = re.compile(r"agent exited with code (-?\d+)")
+# The group log lines that ``run`` in cli.py writes when nothing is due and
+# when a run finishes.
+NOTHING_DUE = "nothing due"
+SUMMARY_LABEL = "summary"
 
 
 class Job(Strict):
@@ -107,9 +111,9 @@ def parse_group_log(group: str, lines: list[tuple[dt.datetime, str]]) -> list[Gr
             run = GroupRun(group=group, started=at)
             runs.append(run)
             current = (run, {})
-            if event == "nothing due" or event.startswith("skipped"):
+            if event == NOTHING_DUE or event.startswith("skipped"):
                 run.note, run.finished, current = event, at, None
-        elif current is not None and label == "summary":
+        elif current is not None and label == SUMMARY_LABEL:
             current[0].finished, current = at, None
         elif current is not None:
             record_job_event(*current, at, label, event)

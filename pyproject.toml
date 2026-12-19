@@ -3,13 +3,19 @@ name = "llm-dependabot"
 version = "1.0.0"
 description = "Run each repository's prompts with a coding agent on a weekly or monthly cadence"
 readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
   { name = "Indrajeet Patil", email = "patilindrajeet.science@gmail.com" },
 ]
-license = "MIT"
-license-files = ["LICENSE"]
-requires-python = ">=3.14"
-keywords = ["automation", "coding-agent", "dependencies", "launchd", "maintenance"]
+keywords = [
+  "automation",
+  "coding-agent",
+  "dependencies",
+  "launchd",
+  "maintenance",
+]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
@@ -28,15 +34,15 @@ dependencies = [
   "typer>=0.29.3",
 ]
 
+[project.urls]
+Changelog = "https://www.indrapatil.com/llm-dependabot/changelog/"
+Documentation = "https://www.indrapatil.com/llm-dependabot/"
+Homepage = "https://github.com/IndrajeetPatil/llm-dependabot"
+Issues = "https://github.com/IndrajeetPatil/llm-dependabot/issues"
+Repository = "https://github.com/IndrajeetPatil/llm-dependabot"
+
 [project.scripts]
 llm-dependabot = "llm_dependabot.cli:app"
-
-[project.urls]
-Homepage = "https://github.com/IndrajeetPatil/llm-dependabot"
-Documentation = "https://www.indrapatil.com/llm-dependabot/"
-Repository = "https://github.com/IndrajeetPatil/llm-dependabot"
-Issues = "https://github.com/IndrajeetPatil/llm-dependabot/issues"
-Changelog = "https://www.indrapatil.com/llm-dependabot/changelog/"
 
 [dependency-groups]
 # Development tools, locked in uv.lock so new rules arrive only through a
@@ -59,41 +65,6 @@ docs = ["zensical>=0.1.6"]
 requires = ["uv_build>=0.13.0,<0.14"]
 build-backend = "uv_build"
 
-[tool.uv]
-required-version = ">=0.13.0"
-# Use only Python builds that uv downloads and manages, never the system's or
-# Homebrew's, so development, CI, and scheduled runs share one interpreter,
-# and setup-uv can cache it in CI.
-python-preference = "only-managed"
-
-[tool.pytest]
-# Strict mode enables strict_config, strict_markers, strict_parametrization_ids,
-# and strict_xfail, plus any strictness options future pytest releases add. The
-# dev group pins pytest, so new options arrive only through a reviewed update.
-strict = true
-minversion = "9.2"
-required_plugins = ["pytest-random-order"]
-# A parametrize with no cases fails collection instead of silently skipping.
-empty_parameter_set_mark = "fail_at_collect"
-# Collect only tests defined in test modules, not ones they import.
-collect_imported_tests = false
-addopts = [
-  # Summarise every outcome other than a pass.
-  "-ra",
-  # Shuffle the order, so tests cannot depend on one another.
-  "--random-order",
-  # Import test modules without changing sys.path.
-  "--import-mode=importlib",
-]
-testpaths = ["tests"]
-# Every warning, including deprecations from dependencies, fails its test.
-filterwarnings = ["error"]
-# Isolates every test from the real home directory (see tests/conftest.py).
-usefixtures = [
-  "home",
-  "no_recovered_prs",
-]
-
 [tool.coverage.run]
 branch = true
 source = ["llm_dependabot"]
@@ -105,6 +76,9 @@ precision = 2
 show_missing = true
 skip_covered = true
 skip_empty = true
+
+[tool.deptry]
+known_first_party = ["llm_dependabot"]
 
 [tool.mutmut]
 source_paths = ["src/llm_dependabot/"]
@@ -119,6 +93,34 @@ mutate_only_covered_lines = true
 # Nothing is excluded: do_not_mutate takes only whole-file globs. Kill a
 # surviving mutant with a test, or restructure the source so it cannot
 # express the mutation.
+
+[tool.pytest]
+addopts = [
+  # Summarise every outcome other than a pass.
+  "-ra",
+  # Shuffle the order, so tests cannot depend on one another.
+  "--random-order",
+  # Import test modules without changing sys.path.
+  "--import-mode=importlib",
+]
+# Collect only tests defined in test modules, not ones they import.
+collect_imported_tests = false
+# A parametrize with no cases fails collection instead of silently skipping.
+empty_parameter_set_mark = "fail_at_collect"
+# Every warning, including deprecations from dependencies, fails its test.
+filterwarnings = ["error"]
+minversion = "9.2"
+required_plugins = ["pytest-random-order"]
+# Strict mode enables strict_config, strict_markers, strict_parametrization_ids,
+# and strict_xfail, plus any strictness options future pytest releases add. The
+# dev group pins pytest, so new options arrive only through a reviewed update.
+strict = true
+testpaths = ["tests"]
+# Isolates every test from the real home directory (see tests/conftest.py).
+usefixtures = [
+  "home",
+  "no_recovered_prs",
+]
 
 [tool.ruff]
 target-version = "py314"
@@ -171,7 +173,7 @@ combine-as-imports = true
 known-first-party = ["llm_dependabot"]
 
 [tool.ruff.lint.flake8-tidy-imports]
-ban-relative-imports = "parents"
+ban-relative-imports = "all"
 
 [tool.ruff.lint.flake8-type-checking]
 strict = true
@@ -180,9 +182,36 @@ runtime-evaluated-base-classes = [
   "llm_dependabot.config.Strict",
 ]
 
+[tool.ruff.lint.flake8-bandit]
+check-typed-exception = true
+
+[tool.ruff.lint.pylint]
+allow-magic-value-types = []
+max-args = 5
+max-bool-expr = 3
+max-branches = 9
+max-locals = 14
+max-nested-blocks = 4
+max-positional-args = 5
+max-public-methods = 5
+max-returns = 6
+max-statements = 30
+
 [tool.ruff.format]
 preview = true
 docstring-code-format = true
+skip-magic-trailing-comma = false
+
+[tool.rumdl.per-file-ignores]
+"DESIGN.md" = ["MD025"]
+"README.md" = [
+  "MD013",
+  "MD033",
+]
+"docs/changelog.md" = ["MD041"]
+"docs/images/README.md" = ["MD013"]
+"docs/index.md" = ["MD041"]
+"docs/setup.md" = ["MD033"]
 
 [tool.ty.environment]
 # The oldest supported version, so newer-only APIs are flagged; .python-version
@@ -208,16 +237,12 @@ respect-type-ignore-comments = false
 strict-equality-semantics = true
 strict-generic-narrowing = true
 
-[tool.deptry]
-known_first_party = ["llm_dependabot"]
-
 [tool.unref]
 show-transitive = true
 
-[tool.rumdl.per-file-ignores]
-"DESIGN.md" = ["MD025"]
-"README.md" = ["MD013", "MD033"]
-"docs/changelog.md" = ["MD041"]
-"docs/images/README.md" = ["MD013"]
-"docs/index.md" = ["MD041"]
-"docs/setup.md" = ["MD033"]
+[tool.uv]
+required-version = ">=0.13.0"
+# Use only Python builds that uv downloads and manages, never the system's or
+# Homebrew's, so development, CI, and scheduled runs share one interpreter,
+# and setup-uv can cache it in CI.
+python-preference = "only-managed"

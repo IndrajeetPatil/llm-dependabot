@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from llm_dependabot.config import Strict
+from llm_dependabot.config import WEEKLY, Strict
 from llm_dependabot.paths import STATE_DIR, STATE_FILE
 from llm_dependabot.shell import local_today
 
@@ -61,7 +61,7 @@ class State(Strict):
         first scheduled run of each calendar month, or the next one if that
         was missed or failed.
         """
-        if cadence == "weekly":
+        if cadence == WEEKLY:
             return True
         last = self.last_runs.get(f"{prompt.name} {repo.full_name}")
         today = local_today()

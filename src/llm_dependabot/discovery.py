@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from llm_dependabot.github import Repo
 
 CATCH_ALL = "*"
+PUBLIC = "PUBLIC"
 
 
 def group_for(language: str, config: Config) -> str | None:
@@ -37,12 +38,12 @@ def discover(config: Config, group: str | None = None) -> dict[str, list[Repo]]:
     """
     listing = owned_repos(config)
     private = config.private_repos
-    owned_private = {i.name for i in listing if i.visibility != "PUBLIC"}
+    owned_private = {i.name for i in listing if i.visibility != PUBLIC}
     if missing := private - owned_private:
         log(f"{PRIVATE_FILE.name}: not owned private repositories: {sorted(missing)}")
     grouped: dict[str, list[Repo]] = {g.name: [] for g in config.groups}
     for item in listing:
-        if item.visibility != "PUBLIC" and item.name not in private:
+        if item.visibility != PUBLIC and item.name not in private:
             continue
         # A repository without a language belongs to the catch-all group.
         language = item.primary_language.name if item.primary_language else CATCH_ALL

@@ -3,7 +3,7 @@
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Literal, cast, get_args
+from typing import Final, Literal, cast, get_args
 
 import yaml
 from pydantic import (
@@ -35,6 +35,7 @@ WEEKDAYS: tuple[str, ...] = cast(
 WEEKEND = frozenset({"Saturday", "Sunday"})
 
 type Cadence = Literal["weekly", "monthly"]
+WEEKLY: Final = "weekly"
 
 PROMPT = "{prompt}"
 TIMEOUT_HOURS = "{timeout_hours}"
@@ -53,7 +54,7 @@ class Prompt(Strict):
 
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     path: str
-    cadence: Cadence = "weekly"
+    cadence: Cadence = WEEKLY
 
 
 class Group(Strict):

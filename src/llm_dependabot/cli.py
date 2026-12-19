@@ -9,6 +9,7 @@ from llm_dependabot import __version__
 from llm_dependabot.checkouts import stale_checkout
 from llm_dependabot.config import is_weekend, load_config
 from llm_dependabot.dashboard.render import render_dashboard
+from llm_dependabot.dashboard.runs import NOTHING_DUE, SUMMARY_LABEL
 from llm_dependabot.discovery import discover
 from llm_dependabot.install import install_agents
 from llm_dependabot.launchd import installed_labels, unload
@@ -86,12 +87,12 @@ def run(
         repos = [r for r in repos if r.name in repo]
     plan = planned_runs(config, chosen, repos, load_state(), prompt or [])
     summary = ", ".join(f"{r.name} {p.name}" for r, p in plan)
-    log(f"group {group}: {summary or 'nothing due'}")
+    log(f"group {group}: {summary or NOTHING_DUE}")
     if dry_run or not plan:
         return
 
     results = run_plan(config, group, plan)
-    log("summary: " + "; ".join(results))
+    log(f"{SUMMARY_LABEL}: " + "; ".join(results))
     notify(f"{APP_NAME}: {group}", "; ".join(results))
 
 

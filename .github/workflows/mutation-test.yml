@@ -5,7 +5,8 @@ name: Mutation Testing
 # tools and configuration they run with.
 on:
   pull_request:
-    branches: [main]
+    branches:
+      - main
     paths:
       - ".github/workflows/mutation-test.yml"
       - ".python-version"
