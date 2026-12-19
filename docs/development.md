@@ -138,7 +138,8 @@ this template inherit them.
   checks fail-closed and fix findings at their source.
 
 - Use `astral-sh/setup-uv` to install uv, select the required Python
-  version, and cache dependencies. Let uv download managed interpreters
+  version, and cache dependencies (its default on GitHub-hosted runners for
+  these triggers, so leave `enable-cache` unset). Let uv download managed interpreters
   on demand. Keep Python and dependency setup in uv. Keep tools with
   dedicated actions or prek hooks on those integrations.
 
