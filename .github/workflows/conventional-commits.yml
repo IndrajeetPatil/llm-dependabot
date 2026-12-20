@@ -55,6 +55,7 @@ jobs:
             echo "Checking commit $commit"
             git show --no-patch --format=%B "$commit" > "$message"
             prek run conventional-pre-commit --stage commit-msg --commit-msg-filename "$message" || status=1
+            prek run check-commit-trailers --stage commit-msg --commit-msg-filename "$message" || status=1
           done
 
           echo "Checking pull request title"
