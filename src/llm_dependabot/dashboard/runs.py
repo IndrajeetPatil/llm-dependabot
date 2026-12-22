@@ -75,15 +75,18 @@ def record_job_event(
     """Apply one logged event to the job it belongs to, creating it if new."""
     repo, _, prompt = label.partition(" ")
     problem = event.startswith(("skipped: ", "failed: "))
-    if event.startswith("running agent in ") or (problem and label not in jobs):
-        # Resolve the transcript in LOG_DIR, which may have moved since.
+    started = event.startswith("running agent in ")
+    if started or (problem and label not in jobs):
+        # Resolve the transcript in LOG_DIR, which may have moved since. Jobs
+        # that fail before starting have none, though their reasons may
+        # contain slashes.
         logged = Path(event.rpartition("(log: ")[2].removesuffix(")"))
         jobs[label] = Job(
             repo=repo,
             prompt=prompt,
             started=at,
             transcript=LOG_DIR / logged.parent.name / logged.name
-            if logged.parent.name
+            if started and logged.parent.name
             else None,
         )
         run.jobs.append(jobs[label])
