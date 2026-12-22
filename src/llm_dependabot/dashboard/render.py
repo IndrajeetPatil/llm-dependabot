@@ -50,6 +50,19 @@ def job_status(job: Job) -> tuple[str, str]:
     return "muted", "outcome not recorded" if job.finished else "running"
 
 
+def render_transcript(job: Job) -> str:
+    """A link to a job's transcript, or a note that the agent wrote nothing.
+
+    An agent that cannot write, for example on a full disk, leaves an empty
+    transcript; the job's problem then carries the reason.
+    """
+    if job.transcript is None or not job.transcript.exists():
+        return ""
+    if job.transcript.stat().st_size == 0:
+        return '<span class="muted">empty</span>'
+    return f'<a href="{html.escape(job.transcript.as_uri())}">log</a>'
+
+
 def render_prs(prs: list[tuple[str, str]], final: dict[str, str]) -> tuple[str, str]:
     """HTML links with status chips for a job's pull requests, plus search text."""
     esc = html.escape
@@ -74,11 +87,12 @@ def render_job(job: Job, owner: str, final: dict[str, str]) -> str:
     else:
         kind, text = job_status(job)
         status = f'<span class="chip {kind}">{esc(text)}</span>'
-    transcript = (
-        f'<a href="{esc(job.transcript.as_uri())}">log</a>'
-        if job.transcript and job.transcript.exists()
-        else ""
-    )
+        # Skipped and failed jobs log why after the colon.
+        reason = (job.problem or "").partition(": ")[2]
+        if reason:
+            status += f' <span class="reason">{esc(reason)}</span>'
+            text = f"{text} {reason}"
+    transcript = render_transcript(job)
     exit_code = "" if job.exit_code is None else str(job.exit_code)
     search = esc(f"{job.repo} {job.prompt} {text}".lower())
     repo_url = f"https://github.com/{owner}/{job.repo}"

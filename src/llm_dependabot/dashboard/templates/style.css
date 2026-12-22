@@ -141,6 +141,14 @@ td:last-child { inline-size: 100%; }
 }
 .chip.merged, .chip.open { background: var(--accent-tint); color: var(--accent); }
 .chip.failed { background: var(--rust-tint); color: var(--rust); }
+.reason {
+  display: block;
+  max-inline-size: 40rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .visually-hidden {
   position: absolute;
   inline-size: 1px;
