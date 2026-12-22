@@ -88,7 +88,7 @@ def render_job(job: Job, owner: str, final: dict[str, str]) -> str:
         kind, text = job_status(job)
         status = f'<span class="chip {kind}">{esc(text)}</span>'
         # Skipped and failed jobs log why after the colon.
-        reason = (job.problem or "").partition(": ")[2]
+        reason = job.problem.partition(": ")[2] if job.problem is not None else ""
         if reason:
             status += f' <span class="reason">{esc(reason)}</span>'
             text = f"{text} {reason}"
