@@ -65,6 +65,11 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             for attribute, value in locations.items():
                 if hasattr(module, attribute):
                     monkeypatch.setattr(module, attribute, value)
+    # Scheduled agent runs inject GIT_CONFIG_* to force reflogs on; strip them
+    # so tests that disable reflogs are not overridden by the outer run.
+    for key in list(os.environ):
+        if key.startswith("GIT_CONFIG_"):
+            monkeypatch.delenv(key, raising=False)
     return home
 
 
