@@ -30,13 +30,11 @@ jobs:
       - name: Install project dependencies
         run: uv sync --locked
 
-      # A hook that rewrites a file fails the step.
+      # A hook that rewrites a file fails the step. No GitHub token is passed:
+      # hooks run this repository's own code, such as Make targets.
       - name: Run prek hooks
         uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with:
           prek-version: 0.6.2
           sha256: fb79ab5581e7aec52bb13c5e00903c71f8e2e7502af9d4b0a5428229cd735e00
           extra-args: --all-files --stage pre-commit
-        env:
-          # Read-only token for hooks that call gh, such as actions.lock checks.
-          GH_TOKEN: ${{ github.token }}
