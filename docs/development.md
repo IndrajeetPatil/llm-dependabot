@@ -174,7 +174,8 @@ make format          # apply ruff formatting
 make hooks           # run every prek hook on all files
 make update-deps     # upgrade locked dependencies and prek hook revisions
 make actions-lock    # regenerate the workflow dependency lockfile
-make actions-lock-verify  # check the lockfile against the workflows
+make actions-lock-verify  # check the lockfile's pins online (needs gh auth)
+make actions-lock-verify-local  # check offline that the lockfile covers every action
 make docs            # build the documentation site, failing on any warning
 make docs-serve      # preview the documentation site locally
 ```

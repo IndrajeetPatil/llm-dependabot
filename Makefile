@@ -4,6 +4,8 @@
 CLI := uv run --locked --no-dev llm-dependabot
 ACTIONS_LOCK_VERSION := v0.5.1
 # Checksums for github/gh-actions-lock release binaries at ACTIONS_LOCK_VERSION.
+# The assets download anonymously, so installing needs no GitHub token. Keep
+# the version and linux-amd64 checksum in step with security.yml.
 ACTIONS_LOCK_SHA256_linux-amd64 := 94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a
 ACTIONS_LOCK_SHA256_linux-arm64 := b51f0ba96784950bf945272c7e0d3f9fb4c53d378b37070f8eb6cdbe71b190a8
 ACTIONS_LOCK_SHA256_darwin-amd64 := daed4b624525ca04e088e1310dd80e06a410116ece41554b9f1d582b93a2c909
@@ -20,7 +22,7 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 .DEFAULT_GOAL := help
-.PHONY: help setup self-update update-deps install uninstall list status dashboard cleanup clean-logs run dry-run lint format format-check typecheck typecoverage test mutation-test deadcode audit build check hooks hooks-install actions-lock-install actions-lock actions-lock-verify check-actions-lock-version docs docs-serve
+.PHONY: help setup self-update update-deps install uninstall list status dashboard cleanup clean-logs run dry-run lint format format-check typecheck typecoverage test mutation-test deadcode audit build check hooks hooks-install actions-lock-install actions-lock actions-lock-verify actions-lock-verify-local check-actions-lock-version docs docs-serve
 
 ##@ General
 
@@ -167,8 +169,8 @@ actions-lock-install: ## Install the pinned gh-actions-lock extension the action
 		sha="$(ACTIONS_LOCK_SHA256_$(ACTIONS_LOCK_PLATFORM))"; \
 		[[ -n "$$sha" ]] || { echo "No pinned checksum for $(ACTIONS_LOCK_PLATFORM)." >&2; exit 1; }; \
 		mkdir -p "$(ACTIONS_LOCK_DIR)"; \
-		gh release download $(ACTIONS_LOCK_VERSION) --repo github/gh-actions-lock \
-			--pattern "$(ACTIONS_LOCK_PLATFORM)" --output "$(ACTIONS_LOCK_DIR)/gh-actions-lock" --clobber; \
+		curl -fsSL -o "$(ACTIONS_LOCK_DIR)/gh-actions-lock" \
+			"https://github.com/github/gh-actions-lock/releases/download/$(ACTIONS_LOCK_VERSION)/$(ACTIONS_LOCK_PLATFORM)"; \
 		echo "$$sha  $(ACTIONS_LOCK_DIR)/gh-actions-lock" | shasum -a 256 --check --quiet; \
 		chmod +x "$(ACTIONS_LOCK_DIR)/gh-actions-lock"; \
 		gh extension remove actions-lock >/dev/null 2>&1 || true; \
@@ -189,8 +191,11 @@ actions-lock: check-actions-lock-version ## Regenerate .github/workflows/actions
 	gh actions-lock --no-interactive --no-narrow
 	gh actions-lock --verify
 
-actions-lock-verify: actions-lock-install ## Check that actions.lock matches every workflow's actions
+actions-lock-verify: actions-lock-install ## Check actions.lock's pins online (needs a GitHub login)
 	gh actions-lock --verify
+
+actions-lock-verify-local: actions-lock-install ## Check offline that actions.lock covers every workflow's actions
+	gh actions-lock --verify-local
 
 ##@ Documentation
 

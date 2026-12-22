@@ -39,6 +39,8 @@ repo = "https://github.com/zizmorcore/zizmor-pre-commit"
 rev = "c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8" # frozen: v1.33.1
 
 # Matches the pedantic audit in security.yml, which CI runs instead.
+# Runs offline in CI, which gives hooks no GitHub token; security.yml runs the
+# online audits. Keep both zizmor versions in step.
 [[repos.hooks]]
 id = "zizmor"
 args = ["--pedantic"]
@@ -117,11 +119,12 @@ args = ["--check"]
 [[repos]]
 repo = "local"
 
-# Installs the pinned `gh actions-lock` extension when it is missing.
+# Installs the pinned `gh actions-lock` extension when it is missing. The
+# offline check needs no GitHub token; security.yml verifies the pins online.
 [[repos.hooks]]
 id = "actions-lock-verify"
-name = "actions.lock matches workflow dependencies"
-entry = "make actions-lock-verify"
+name = "actions.lock covers workflow dependencies"
+entry = "make actions-lock-verify-local"
 language = "system"
 files = "^\\.github/workflows/"
 pass_filenames = false
