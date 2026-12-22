@@ -87,6 +87,21 @@ def test_an_unknown_group_fails() -> None:
     assert "unknown group 'nope'" in result.output
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["run", "python", "--no-dry-run"], id="run-dry-run"),
+        pytest.param(["run", "python", "--no-scheduled"], id="run-scheduled"),
+        pytest.param(["cleanup", "--no-scheduled"], id="cleanup-scheduled"),
+    ],
+)
+def test_switches_have_no_negative_form(args: list[str]) -> None:
+    """Switches that default to off take no --no- form."""
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert "No such option" in result.output
+
+
 @pytest.mark.usefixtures("discovered")
 def test_list_shows_each_group() -> None:
     """The list command prints each group with its repositories and prompts."""

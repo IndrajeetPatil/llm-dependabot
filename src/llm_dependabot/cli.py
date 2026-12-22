@@ -68,13 +68,16 @@ def run(
         typer.Option(help="Run this prompt whatever its cadence."),
     ] = None,
     *,
-    dry_run: Annotated[bool, typer.Option(help="Only list what would run.")] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Only list what would run."),
+    ] = False,
     scheduled: Annotated[
         bool,
-        typer.Option(hidden=True, help="Started by launchd."),
+        typer.Option("--scheduled", hidden=True, help="Started by launchd."),
     ] = False,
 ) -> None:
-    """Run the prompts that are due in every repository in GROUP."""
+    """Run the prompts that are due in every repository in the group."""
     config = load_config()
     if scheduled and is_weekend(config):
         log(f"group {group}: skipped, since it is the weekend")
@@ -101,7 +104,7 @@ def cleanup(
     *,
     scheduled: Annotated[
         bool,
-        typer.Option(hidden=True, help="Started by launchd."),
+        typer.Option("--scheduled", hidden=True, help="Started by launchd."),
     ] = False,
 ) -> None:
     """Remove checkouts whose pull requests are merged or closed."""
