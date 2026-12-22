@@ -156,10 +156,12 @@ If your account allows only selected actions, allow these:
 
 - `actions/checkout`, `actions/upload-pages-artifact`, and
   `actions/deploy-pages` (and the `actions/upload-artifact` they use)
+
 - `astral-sh/setup-uv`
+
 - `j178/prek-action`
+
 - `lycheeverse/lychee-action`
-- `zizmorcore/zizmor-action` (and the `github/codeql-action` it uses)
 
 ## Checks
 
