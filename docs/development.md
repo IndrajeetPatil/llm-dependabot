@@ -71,8 +71,11 @@ the other modules.
   [`gh-actions-lock`](https://github.com/github/gh-actions-lock) extension
   maintains the workflow dependency lockfile.
 
-- **`uv audit`** checks the locked dependencies of the project and of the
-  private-names hook script against the OSV vulnerability database.
+- **`uv audit`** checks the locked dependencies of the project, the
+  private-names hook script, and the hex sticker script against the OSV
+  vulnerability database. The `audit` target in the `Makefile` documents
+  each ignored advisory, and ignores only advisories that have no fixed
+  release.
 
 - **[Zensical](https://zensical.org)** builds this documentation into a
   website. It is the only package in the `docs` dependency group of

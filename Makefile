@@ -137,7 +137,10 @@ deadcode: ## Find unused code with unref
 
 audit: ## Check dependencies for known vulnerabilities (uv audit) and declarations (deptry)
 	uv audit --preview-features audit-command --script hooks/check_private_names.py
-	uv audit --preview-features audit-command --script hextools/sticker.py
+	# GHSA-rr9w-vmjp-9cg9 affects only PIL.ImageMath, which the sticker script never
+	# uses; the ignore lapses once Pillow publishes a fix.
+	uv audit --preview-features audit-command --script hextools/sticker.py \
+		--ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 	uv audit --preview-features audit-command --locked
 	uv run --locked deptry src
 
