@@ -325,6 +325,11 @@ def test_job_problems(lines: list[str], expected: str | None) -> None:
             None,
             id="worktree mentioning a log, log without a folder",
         ),
+        pytest.param(
+            "failed: error: cannot open '.git/FETCH_HEAD': No space left on device",
+            None,
+            id="failure before starting, mentioning a path",
+        ),
     ],
 )
 def test_transcripts_are_found_in_the_log_directory(
@@ -460,6 +465,8 @@ def test_render_dashboard_page(
     """Every part of the page renders exactly."""
     transcript = tmp_path / "app.log"
     transcript.write_text("transcript\n")
+    empty = tmp_path / "site.log"
+    empty.touch()
     pr = "https://github.com/octo/app/pull/12"
     collected = [
         GroupRun(
@@ -476,6 +483,12 @@ def test_render_dashboard_page(
                 job(repo="lib", prompt="", problem="skipped: busy: retry later"),
                 job(repo="Tool", exit_code=0, finished=AT, problem="no pull request"),
                 job(repo="web", exit_code=2, transcript=tmp_path / "missing.log"),
+                job(
+                    repo="site",
+                    exit_code=2,
+                    problem="failed: [Errno 28] No space left on device: '<state>'",
+                    transcript=empty,
+                ),
             ],
         ),
         GroupRun(
@@ -502,7 +515,7 @@ def test_render_dashboard_page(
         "\nstats="
         '<div class="tile"><span class="value">2</span>'
         '<span class="label">Group runs</span></div>'
-        '<div class="tile"><span class="value">5</span>'
+        '<div class="tile"><span class="value">6</span>'
         '<span class="label">Agent runs</span></div>'
         '<div class="tile"><span class="value">3</span>'
         '<span class="label">Pull requests</span></div>'
@@ -510,7 +523,7 @@ def test_render_dashboard_page(
         '<span class="label">Merged</span></div>'
         '<div class="tile"><span class="value">2</span>'
         '<span class="label">Open</span></div>'
-        '<div class="tile"><span class="value">1</span>'
+        '<div class="tile"><span class="value">2</span>'
         '<span class="label">Failed</span></div>'
         "\nschedule="
         "<tr><th scope='row'>python</th><td>Tue 11:00</td>"
@@ -526,7 +539,7 @@ def test_render_dashboard_page(
         '<section class="run"><h3>'
         '<span class="when">Tue 24 Nov 2026, 11:00&ndash;12:05</span>'
         '<span class="group">&lt;python&gt;</span>'
-        '<span class="meta">4 jobs · 1 h 05 min</span></h3>'
+        '<span class="meta">5 jobs · 1 h 05 min</span></h3>'
         '<div class="table-wrapper"><table><thead>'
         "<tr><th>Repository</th><th>Prompt</th><th>Started</th>"
         '<th class="num">Took</th><th class="num">Exit</th>'
@@ -537,10 +550,11 @@ def test_render_dashboard_page(
         '<td><a href="https://github.com/octo/app/pull/12">#12</a> '
         '<span class="chip merged">merged</span></td><td>'
         f'<a href="{uri}">log</a></td></tr>'
-        '<tr data-search="lib  skipped"><th scope="row">'
+        '<tr data-search="lib  skipped busy: retry later"><th scope="row">'
         '<a href="https://github.com/octo/lib">lib</a></th><td>&ndash;'
         '</td><td>11:00</td><td class="num">&ndash;</td><td class="num">'
-        '</td><td><span class="chip muted">skipped</span></td><td></td>'
+        '</td><td><span class="chip muted">skipped</span> '
+        '<span class="reason">busy: retry later</span></td><td></td>'
         "</tr>"
         '<tr data-search="tool p no pull request"><th scope="row">'
         '<a href="https://github.com/octo/Tool">Tool</a></th><td>p</td>'
@@ -550,6 +564,15 @@ def test_render_dashboard_page(
         '<a href="https://github.com/octo/web">web</a></th><td>p</td>'
         '<td>11:00</td><td class="num">&ndash;</td><td class="num bad">2'
         '</td><td><span class="chip failed">exit 2</span></td><td></td>'
+        "</tr>"
+        '<tr data-search="site p failed [errno 28] no space left on device: '
+        '&#x27;&lt;state&gt;&#x27;"><th scope="row">'
+        '<a href="https://github.com/octo/site">site</a></th><td>p</td>'
+        '<td>11:00</td><td class="num">&ndash;</td><td class="num bad">2'
+        '</td><td><span class="chip failed">failed</span> '
+        '<span class="reason">[Errno 28] No space left on device: '
+        "&#x27;&lt;state&gt;&#x27;</span></td>"
+        '<td><span class="muted">empty</span></td>'
         "</tr></tbody></table></div></section>"
         '<section class="run"><h3>'
         '<span class="when">Tue 24 Nov 2026, 11:00</span>'
