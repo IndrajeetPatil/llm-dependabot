@@ -16,6 +16,11 @@ All notable changes to llm-dependabot are recorded here. The format follows
   a single agent run, keeping the shared worktree until all of its pull
   requests finish.
 
+### Changed
+
+- Make `--dry-run` and `--scheduled` plain switches, dropping their unused
+  `--no-dry-run` and `--no-scheduled` forms.
+
 ### Fixed
 
 - Remove recovery checkouts that hold no work during cleanup, so agents that
