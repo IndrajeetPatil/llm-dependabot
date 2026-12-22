@@ -94,7 +94,7 @@ they are not cached between runs:
 | Workflow | Runs | Trigger |
 | --- | --- | --- |
 | `qa.yml` | `make check`, and `make test` on the minimum Python in `requires-python` | Pull requests |
-| `mutation-test.yml` | `make mutation-test` | Pull requests that change the source, tests, or their tooling |
+| `mutation-test.yml` | `make mutation-test` in five shards, when the source, tests, or their tooling change | Pull requests |
 | `prek.yml` | Every pre-commit hook in `prek.toml`, with no `SKIP` list | Pull requests |
 | `security.yml` | Gitleaks over the full history and zizmor over the workflows | Pull requests |
 | `conventional-commits.yml` | Commit messages and the pull-request title | Pull requests |
@@ -203,6 +203,14 @@ small edit at a time, such as flipping a comparison or replacing a string,
 and runs the tests against each change. The target fails, showing each
 mutant's diff, unless the tests kill every one. A full run takes a few
 minutes, so `make check` leaves it out.
+
+`MUTANT_DIGITS` limits a run to the mutants whose numbers end in those
+digits; `make mutation-test MUTANT_DIGITS=05` runs one fifth of them. Most of
+the cost lies in a few modules, so splitting by digit balances shards where
+splitting by module would not. `mutation-test.yml` runs five such shards in
+parallel, and its `Mutation testing (mutmut)` job, the required check, passes
+when every shard does or when a pull request changes nothing the mutants
+depend on.
 
 Nothing is excluded from mutation, and no line carries a
 `# pragma: no mutate`. Kill a surviving mutant in one of these ways:

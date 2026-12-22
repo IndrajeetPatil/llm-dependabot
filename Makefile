@@ -12,6 +12,9 @@ ACTIONS_LOCK_PLATFORM := $(shell uname -s | tr A-Z a-z)-$(shell uname -m | sed -
 ACTIONS_LOCK_DIR := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/gh-actions-lock-$(ACTIONS_LOCK_VERSION)/gh-actions-lock
 LOG_DIR := $(HOME)/Library/Logs/llm-dependabot
 DAYS ?= 30
+# The last digits of the mutant numbers that `mutation-test` runs; CI splits
+# them into shards.
+MUTANT_DIGITS ?= 0123456789
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -120,11 +123,13 @@ test: ## Run the pytest suite, requiring full line and branch coverage
 	uv run --locked coverage report
 
 # mutmut lists every mutant it did not kill; each must be killed, so the
-# target shows their diffs and fails while any remain.
-mutation-test: ## Mutate the source with mutmut, failing unless the tests kill every mutant
+# target shows their diffs and fails while any remain. It lists mutants
+# outside MUTANT_DIGITS as "not checked", so only the shard's own count.
+mutation-test: ## Mutate the source with mutmut, failing unless the tests kill every mutant (MUTANT_DIGITS=05 tests one shard)
 	rm -rf mutants
-	uv run --locked mutmut run
-	@survivors=$$(uv run --locked mutmut results | cut -d: -f1); \
+	uv run --locked mutmut run "*__mutmut_*[$(MUTANT_DIGITS)]"
+	@results=$$(uv run --locked mutmut results); \
+	survivors=$$(grep -E '__mutmut_[0-9]*[$(MUTANT_DIGITS)]: ' <<< "$$results" | cut -d: -f1 || true); \
 	if [[ -n "$$survivors" ]]; then \
 		for mutant in $$survivors; do uv run --locked mutmut show "$$mutant"; done; \
 		echo "$$(wc -w <<< "$$survivors" | tr -d ' ') mutant(s) not killed; see docs/development.md#mutation-testing" >&2; \
