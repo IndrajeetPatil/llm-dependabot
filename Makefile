@@ -140,7 +140,7 @@ mutation-test: ## Mutate the source with mutmut, failing unless the tests kill e
 	echo "The tests killed every mutant"
 
 deadcode: ## Find unused code with unref
-	uv run --locked unref
+	uv run --locked unref check
 
 audit: ## Check dependencies for known vulnerabilities (uv audit) and declarations (deptry)
 	uv audit --preview-features audit-command --script hooks/check_private_names.py

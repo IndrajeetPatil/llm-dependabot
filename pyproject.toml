@@ -31,7 +31,7 @@ dependencies = [
   "filelock>=4.7.0",
   "pydantic>=2.14.4",
   "pyyaml>=6.0.5",
-  "typer>=0.29.5",
+  "typer>=0.30.3",
 ]
 
 [project.urls]
@@ -48,7 +48,7 @@ llm-dependabot = "llm_dependabot.cli:app"
 # Development tools, locked in uv.lock so new rules arrive only through a
 # reviewed dependency update; scheduled runs use --no-dev and never install them.
 dev = [
-  "coverage>=7.18.0",
+  "coverage>=7.18.1",
   "deptry>=0.25.1",
   "mutmut>=3.10.0",
   "pyrefly>=1.5.3",
@@ -56,10 +56,10 @@ dev = [
   "pytest-random-order>=1.2.0",
   "ruff>=0.17.8",
   "ty>=1.5.0",
-  "unref>=0.7.5",
+  "unref>=0.9.3",
 ]
 # Installed only for `make docs`; scheduled runs never need it.
-docs = ["zensical>=0.1.7"]
+docs = ["zensical>=0.1.8"]
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14"]
