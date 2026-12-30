@@ -277,8 +277,9 @@ like any other participating repository:
   makes unnecessary.
 
 Its pull requests change the tool that is running them. Each run works in its
-own worktree, so the checkout the scheduled jobs run from is untouched until
-`make self-update` pulls the merged change into it (see
+own worktree, so the checkout the scheduled jobs run from changes only once a
+pull request is merged and its `main` is fast-forwarded. Changes to the app,
+the schedule, or the `Brewfile` also need `make self-update` (see
 [Setup](setup.md#update-llm-dependabot)).
 
 ## Releases

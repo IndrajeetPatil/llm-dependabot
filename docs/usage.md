@@ -3,7 +3,8 @@
 Once set up, nothing needs doing: each group runs on its weekday, running the
 prompts that are due, and pull requests appear in the repositories. Review and
 merge them as usual; clones made for a run are deleted once their pull request
-is merged or closed.
+is merged or closed, and the local default branch of your own clones is
+[fast-forwarded](architecture.md#local-default-branches).
 
 ![Using llm-dependabot: check the schedule and dashboard for run history and transcripts; preview or run a Python group or choose one project or prompt; then review pull requests before cleanup removes the worktree and run-only clone.](images/usage-overview.webp)
 
@@ -52,8 +53,10 @@ even if they opened a pull request.
   week, when monthly prompts that did not run catch up; use `make run` to
   catch up sooner.
 
-- `caffeinate` keeps the Mac from idle-sleeping during a run, and a lock stops
-  runs from overlapping.
+- `caffeinate` keeps the Mac from idle-sleeping during a run.
+
+- Only one agent runs at a time. Groups due together, such as after the Mac
+  wakes, queue behind a lock and run one after another.
 
 - A cleanup job runs at login and every `cleanup_interval_hours`, except at
   weekends.
@@ -100,6 +103,7 @@ whole run. Each agent's own output goes to its transcript,
 | A monthly prompt did not run | `make dry-run GROUP=<group>` shows whether it already ran this month; `make run GROUP=<group> PROMPT=<name>` runs it anyway |
 | A run opened no pull request | Read the agent transcript in the run's folder under `~/Library/Logs/llm-dependabot/` |
 | `make install` says a job is running | Wait until it finishes; `make status` shows the schedule |
+| A log says `cannot fast-forward` | Commit, stash, or push the local work Git names in that clone, then run `git pull` |
 | A log or `make status` warns about the checkout | Switch it back to `main`, then run `make self-update` |
 
 ## Recovering a failed run

@@ -1,13 +1,14 @@
 """Worktrees for agent runs, and their cleanup once pull requests finish."""
 
 import datetime as dt
+import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 from llm_dependabot.github import FINISHED_PR_STATES, branch_prs, pr_state
-from llm_dependabot.paths import WORKTREE_ROOT
+from llm_dependabot.paths import ROOT, WORKTREE_ROOT
 from llm_dependabot.shell import log, sh
 from llm_dependabot.state import Checkout, Pending, save_state
 
@@ -26,6 +27,13 @@ class SkipRepoError(Exception):
     """A repository cannot be processed this run."""
 
 
+def default_branch(clone: Path) -> str:
+    """The default branch of the clone's origin, or main when unrecorded."""
+    git = ("git", "-C", clone)
+    head = sh(*git, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False)
+    return head.removeprefix("origin/") or "main"
+
+
 def stale_checkout(root: Path) -> str | None:
     """Why the tool's own checkout may not hold the latest merged code, if so.
 
@@ -36,8 +44,7 @@ def stale_checkout(root: Path) -> str | None:
     if not (root / ".git").exists():
         return None
     git = ("git", "-C", root)
-    head = sh(*git, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False)
-    default = head.removeprefix("origin/") or "main"
+    default = default_branch(root)
     branch = sh(*git, "branch", "--show-current", check=False) or "a detached HEAD"
     if branch != default:
         return (
@@ -52,6 +59,49 @@ def stale_checkout(root: Path) -> str | None:
         f"{root} is {behind} commit(s) behind origin/{default};"
         " run `make self-update` to use them"
     )
+
+
+def fast_forward(clone: Path) -> None:
+    """Bring the clone's local default branch up to its fetched remote one.
+
+    Git itself refuses anything that would lose work: a diverged branch, one
+    checked out in another worktree, or uncommitted changes to the same files.
+    The branch is then left alone until a later run or cleanup tries again.
+    """
+    git = ("git", "-C", clone)
+    default = default_branch(clone)
+    remote = f"refs/remotes/origin/{default}"
+    local = f"refs/heads/{default}"
+    behind = sh(*git, "rev-list", "--count", f"{local}..{remote}", check=False)
+    # The count is empty when the clone has no local default branch.
+    if behind in {"", "0"}:
+        return
+    if sh(*git, "branch", "--show-current", check=False) == default:
+        # Autostash could leave conflicts behind with nobody there to fix them.
+        update = ("merge", "--ff-only", "--no-autostash", "--quiet", remote)
+    else:
+        update = ("fetch", ".", f"{remote}:{local}")
+    try:
+        sh(*git, *update)
+    except subprocess.CalledProcessError as exc:
+        log(f"{clone}: cannot fast-forward {default}: {exc.stderr}")
+        return
+    log(f"{clone}: fast-forwarded {default} by {behind} commit(s)")
+    if clone.resolve() == ROOT:
+        log("run `make self-update` if the app, schedule, or Brewfile changed")
+
+
+def update_clones(clones: set[Path]) -> None:
+    """Pull merged pull requests into the default branch of each remaining clone."""
+    for clone in sorted(clones):
+        if not clone.exists():
+            continue
+        try:
+            sh("git", "-C", clone, "fetch", "--prune", "--quiet", "origin")
+        except subprocess.CalledProcessError as exc:
+            log(f"{clone}: cannot fetch: {exc.stderr}")
+            continue
+        fast_forward(clone)
 
 
 def remote_matches(clone: Path, repo: Repo) -> bool:
@@ -141,7 +191,8 @@ def prepare_checkout(
     """Create a worktree on a fresh branch off the default branch.
 
     The agent works in a separate worktree so an existing clone's checked-out
-    branch and uncommitted work are never touched.
+    branch and uncommitted work never get in its way. The clone's own default
+    branch is fast-forwarded, to catch up with merges no cleanup has seen.
     """
     clone = config.clone_root / repo.name
     if (clone / ".git").exists():
@@ -158,6 +209,7 @@ def prepare_checkout(
         save_state(state)
 
     sh("git", "-C", clone, "fetch", "--prune", "--quiet", "origin")
+    fast_forward(clone)
     baseline = sorted(local_branches(clone))
     started = dt.datetime.now(dt.UTC).replace(microsecond=0)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
@@ -256,24 +308,30 @@ def find_work(checkout: Checkout) -> Work:
     return None
 
 
+def processes_in(worktree: Path) -> list[int] | None:
+    """The processes working inside the worktree, or None if that is unknown."""
+    try:
+        listing = sh("lsof", "-a", "-d", "cwd", "-Fn")
+    except FileNotFoundError:
+        return None
+    except subprocess.CalledProcessError as exc:
+        # lsof also exits 1 when it cannot read some other user's processes.
+        listing = exc.stdout or ""
+        if not listing:
+            return None
+    root = worktree.resolve()
+    # Each process is three lines: its ID, "fcwd", and its working directory.
+    found = re.findall(r"^p(\d+)\nfcwd\nn(.*)$", listing, re.MULTILINE)
+    return [int(pid) for pid, cwd in found if Path(cwd).is_relative_to(root)]
+
+
 def in_use(worktree: Path) -> bool:
     """Whether any process runs inside the worktree, or that cannot be told.
 
     An agent outlives a runner that is killed, and keeps working in its
     worktree, which may look clean until it next writes a file.
     """
-    try:
-        listing = sh("lsof", "-a", "-d", "cwd", "-Fn")
-    except FileNotFoundError:
-        return True
-    except subprocess.CalledProcessError as exc:
-        # lsof also exits 1 when it cannot read some other user's processes.
-        listing = exc.stdout or ""
-        if not listing:
-            return True
-    root = worktree.resolve()
-    cwds = (Path(line[1:]) for line in listing.splitlines() if line.startswith("n"))
-    return any(cwd == root or root in cwd.parents for cwd in cwds)
+    return processes_in(worktree) != []
 
 
 def recovery_work(checkout: Checkout) -> Work:
@@ -402,11 +460,12 @@ def delete_unused_managed_clones(state: State) -> None:
 
 
 def cleanup_finished(state: State) -> None:
-    """Remove finished and empty checkouts, then unused clones.
+    """Remove finished and empty checkouts and unused clones, and update the rest.
 
     Finished checkouts are those whose pull requests were merged or closed,
     including recovery checkouts whose pull requests are found first; empty
-    ones are recovery checkouts that hold no work.
+    ones are recovery checkouts that hold no work. Clones that outlive their
+    finished checkouts get the merged work on their local default branch.
     """
     sort_recovery(state)
     remaining = []
@@ -432,3 +491,4 @@ def cleanup_finished(state: State) -> None:
     state.pending = remaining
     save_state(state)
     delete_unused_managed_clones(state)
+    update_clones({entry.clone for entry in finished})
