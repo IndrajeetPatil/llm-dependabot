@@ -236,6 +236,17 @@ def commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeCommands:
     return fake
 
 
+@pytest.fixture
+def no_processes(commands: FakeCommands) -> FakeCommands:
+    """Fake lsof, reporting no process inside any worktree, unless a test says.
+
+    Modules whose tests may look for processes use it through pytestmark, so
+    none depends on the processes of the machine running the tests.
+    """
+    commands.on("lsof", stdout="p1\nfcwd\nn/\n")
+    return commands
+
+
 class Spy:
     """The arguments of each call to a spied-on function, which still runs.
 

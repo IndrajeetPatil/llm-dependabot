@@ -92,8 +92,9 @@ a personal account, so only that setup is used and tested.
 The agent runs with your credentials and without asking for approval, so
 llm-dependabot limits what it can affect rather than what it can do:
 
-- Every prompt runs in its own worktree and branch, so your clones and
-  uncommitted work are never touched.
+- Every prompt runs in its own worktree and branch, so the agent never touches
+  your clones' checked-out branches or uncommitted work. llm-dependabot itself
+  only [fast-forwards their default branch](architecture.md#local-default-branches).
 
 - Changes arrive only as pull requests. Protect each repository's default
   branch so that holds even if the agent tries to push directly (see

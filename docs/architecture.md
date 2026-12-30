@@ -50,9 +50,9 @@ serialise runs.
   the CLI decides what is due, so a missed monthly run catches up the
   following week.
 
-- **Isolation:** each prompt runs in its own git worktree and branch, so an
-  existing clone's checked-out branch and uncommitted work are never touched,
-  and each prompt opens its own pull request.
+- **Isolation:** each prompt runs in its own git worktree and branch, so the
+  agent never touches an existing clone's checked-out branch or uncommitted
+  work, and each prompt opens its own pull request.
 
 - **Pull request detection** looks for a pull request from the run's branch,
   falling back to one opened by you since the run started, in case the agent
@@ -61,10 +61,12 @@ serialise runs.
   agent keeps working on it for hours; the check once the agent exits labels
   any pull request still unlabelled.
 
-- **Repositories and prompts run one after another.** A failure in one is
-  logged, and the run moves on. Only an agent that exits successfully counts
-  towards its cadence, including one that needs no pull request. Failed and
-  timed-out agents remain due, even if they opened a pull request.
+- **Repositories and prompts run one after another,** so only one agent uses
+  the Mac's memory at a time. A group that starts while another is running
+  waits for it to finish. A failure in one job is logged, and the run moves on.
+  Only an agent that exits successfully counts towards its cadence, including
+  one that needs no pull request. Failed and timed-out agents remain due, even
+  if they opened a pull request.
 
 - **Weekends:** with `skip_weekends`, scheduled runs and cleanups started on a
   Saturday or Sunday exit without doing anything.
@@ -72,6 +74,11 @@ serialise runs.
 - **A timeout** bounds each agent run, backed by a hard stop in case the CLI's
   own timeout does not fire. The runner sends `SIGTERM`, waits up to 30
   seconds, then sends `SIGKILL` to any remaining processes in the agent's group.
+
+- **Leftover processes**, such as a preview server the agent forgot to stop,
+  are stopped as soon as the agent exits, before the next one starts. They are
+  found by their working directory, inside the run's worktree, and processes
+  attached to a terminal are left alone.
 
 ## Cleanup
 
@@ -87,6 +94,20 @@ A clone that did not exist before the run is then deleted, unless it has
 uncommitted changes, stashes, other worktrees, or unpushed commits, or Git
 cannot inspect it; it is kept and retried at the next cleanup. A scheduled
 cleanup that finds a run in progress skips that turn.
+
+## Local default branches
+
+Cleanup also fast-forwards the local default branch of every clone whose pull
+request was merged or closed, so that `main` on the Mac keeps up with GitHub.
+Each run does the same for a repository before its agent starts, which picks up
+merges made in any other way.
+
+- With the default branch checked out, its files are updated too. With another
+  branch checked out, only the default branch moves.
+
+- Git refuses an update that would lose work: when the branch has diverged, is
+  checked out in another worktree, or has uncommitted changes to the same
+  files. The log then says why, and the next run tries again.
 
 ## State
 

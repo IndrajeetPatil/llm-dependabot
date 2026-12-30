@@ -348,7 +348,10 @@ safely refuses to reload if an agent run is currently in progress.
 
 The scheduled jobs run the CLI from this checkout, so a merged pull request,
 including one llm-dependabot opened on itself, takes effect only once it is
-pulled here. Bring the checkout up to date with:
+pulled here. If this checkout is in `clone_root`, runs and cleanups
+[fast-forward its `main`](architecture.md#local-default-branches) after merges of
+such pull requests, but do not reinstall anything. Bring the checkout fully up
+to date with:
 
 ```sh
 make self-update

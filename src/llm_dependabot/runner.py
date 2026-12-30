@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ from llm_dependabot.checkouts import (
     cleanup_finished,
     discovery_incomplete,
     prepare_checkout,
+    processes_in,
     remove_checkout,
     sync_branches,
     worktree_branches,
@@ -28,6 +30,8 @@ from llm_dependabot.state import Pending, load_state, save_state
 LABEL_POLL_SECONDS = 180
 # Give agents time to flush their logs before forcing the process group to stop.
 TERMINATE_GRACE_SECONDS = 30
+# How long processes an agent left behind get to act on each signal.
+LEFTOVER_GRACE_SECONDS = 5
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -111,6 +115,33 @@ def run_agent(
             proc.wait()
             return -1
         return proc.wait()
+
+
+def without_terminal(pids: list[int]) -> list[int]:
+    """The processes with no controlling terminal, which excludes the user's shells."""
+    if not pids:
+        return []
+    listing = sh("ps", "-o", "pid=,tty=", "-p", ",".join(map(str, pids)), check=False)
+    # Without a terminal, macOS prints "??" and Linux "?".
+    rows = map(str.split, listing.splitlines())
+    return [int(pid) for pid, tty in rows if tty.startswith("?")]
+
+
+def stop_leftovers(worktree: Path, label: str) -> None:
+    """Stop processes the agent left running in its worktree.
+
+    Preview servers and watchers started in a session of their own outlive the
+    agent and its process group, and would use up memory run after run.
+    """
+    for stop in (signal.SIGTERM, signal.SIGKILL):
+        found = processes_in(worktree)
+        if found is None or not (pids := without_terminal(found)):
+            return
+        log(f"{label}: sending {stop.name} to {len(pids)} leftover process(es)")
+        for pid in pids:
+            with suppress(ProcessLookupError):
+                os.kill(pid, stop)
+        time.sleep(LEFTOVER_GRACE_SECONDS)
 
 
 def current_branch(checkout: Checkout) -> str:
@@ -214,6 +245,7 @@ def agent_pass(
             config.agent_timeout_hours,
         )
     log(f"{label}: agent exited with code {code}")
+    stop_leftovers(checkout.worktree, label)
     checkout.final_branch = current_branch(checkout)
     sync_branches(checkout)
     prs = branch_prs(repo.full_name, checkout.recorded_branches)

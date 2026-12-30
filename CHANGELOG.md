@@ -23,6 +23,13 @@ All notable changes to llm-dependabot are recorded here. The format follows
 
 ### Fixed
 
+- Fast-forward each clone's local default branch once its pull requests are
+  merged or closed, and before each agent run, so that it no longer falls
+  behind GitHub. Local work is never overwritten.
+
+- Stop processes that an agent leaves running in its worktree, such as preview
+  servers, so they no longer use up memory after the run.
+
 - Remove recovery checkouts that hold no work during cleanup, so agents that
   fail before changing anything, such as on an exhausted usage quota, no
   longer leave worktrees and branches behind.

@@ -44,17 +44,6 @@ def git(*args: str | Path) -> str:
 
 
 @pytest.fixture
-def no_processes(commands: FakeCommands) -> FakeCommands:
-    """Fake lsof, reporting no process inside any worktree, unless a test says.
-
-    Every test here uses it, through pytestmark, so none depends on the
-    processes of the machine running the tests.
-    """
-    commands.on("lsof", stdout="p1\nfcwd\nn/\n")
-    return commands
-
-
-@pytest.fixture
 def clone(tmp_path: Path, config: Config) -> Path:
     """A clone of octo/project, whose origin is a local bare repository."""
     origin = tmp_path / "remote/octo/project.git"
@@ -129,6 +118,8 @@ def test_prepare_checkout_commands(
         SimpleNamespace(datetime=FixedClock, UTC=dt.UTC),
     )
     checkouts.WORKTREE_ROOT.mkdir(parents=True)
+    updated = spy(checkouts, "fast_forward")
+    monkeypatch.setattr(checkouts, "default_branch", lambda _clone: "none")
     sh = spy(checkouts, "sh")
     exists = spy(Path, "exists")
     log = clone.parent / "a.log"
@@ -150,9 +141,18 @@ def test_prepare_checkout_commands(
         log=log,
         started=dt.datetime(2026, 11, 26, 9, 30, 15, tzinfo=dt.UTC),
     )
+    assert updated.calls == [((clone,), {})]
     assert [args for args, _ in sh.calls] == [
         ("git", "-C", clone, "remote", "get-url", "origin"),
         ("git", "-C", clone, "fetch", "--prune", "--quiet", "origin"),
+        (
+            "git",
+            "-C",
+            clone,
+            "rev-list",
+            "--count",
+            "refs/heads/none..refs/remotes/origin/none",
+        ),
         ("git", "-C", clone, "for-each-ref", "--format=%(refname:short)", "refs/heads"),
         (
             "git",
@@ -168,7 +168,13 @@ def test_prepare_checkout_commands(
             "origin/main",
         ),
     ]
-    assert [options for _, options in sh.calls] == [{"check": False}, {}, {}, {}]
+    assert [options for _, options in sh.calls] == [
+        {"check": False},
+        {},
+        {"check": False},
+        {},
+        {},
+    ]
 
 
 def test_remove_checkout_commands(
@@ -659,6 +665,235 @@ def test_stale_checkout_follows_origins_default_branch(clone: Path) -> None:
         f"{clone} has main checked out, not trunk, and scheduled runs use that"
         " code; run `git switch trunk`, then `make self-update`"
     )
+
+
+def merge_on_github(clone: Path) -> None:
+    """Change README.md on origin's main, leaving the clone's main behind."""
+    (clone / "README.md").write_text("merged\n")
+    git("-C", clone, "commit", "--quiet", "-am", "merged")
+    git("-C", clone, "push", "--quiet", "origin", "HEAD:main")
+    git("-C", clone, "reset", "--quiet", "--hard", "HEAD~1")
+
+
+def edit_another_file(clone: Path) -> None:
+    """Leave an uncommitted file that the merged change does not touch."""
+    (clone / "notes.txt").write_text("unfinished\n")
+    git("-C", clone, "add", "notes.txt")
+
+
+def hold_main_in_a_worktree(clone: Path) -> None:
+    """Check main out in another worktree, and a feature branch in the clone."""
+    switch_branch(clone)
+    git("-C", clone, "worktree", "add", "--quiet", clone.parent / "wt", "main")
+
+
+def diverge_out_of_sight(clone: Path) -> None:
+    """Commit to the local main, then check out a feature branch."""
+    commit_locally(clone)
+    switch_branch(clone)
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        pytest.param(leave_clean, id="main checked out"),
+        pytest.param(edit_another_file, id="unrelated uncommitted work"),
+        pytest.param(switch_branch, id="another branch checked out"),
+        pytest.param(detach, id="detached"),
+    ],
+)
+def test_fast_forward_updates_the_local_default_branch(
+    clone: Path,
+    capsys: pytest.CaptureFixture[str],
+    arrange: Callable[[Path], None],
+) -> None:
+    """The local main catches up; the checked-out branch and local work stay."""
+    merge_on_github(clone)
+    arrange(clone)
+    branch = git("-C", clone, "branch", "--show-current")
+    status = git("-C", clone, "status", "--porcelain")
+    checkouts.fast_forward(clone)
+    assert git("-C", clone, "rev-parse", "main") == (
+        git("-C", clone, "rev-parse", "origin/main")
+    )
+    assert git("-C", clone, "branch", "--show-current") == branch
+    assert git("-C", clone, "status", "--porcelain") == status
+    text = "merged\n" if branch == "main" else "hello\n"
+    assert (clone / "README.md").read_text() == text
+    assert capsys.readouterr().out.partition("] ")[2] == (
+        f"{clone}: fast-forwarded main by 1 commit(s)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        pytest.param(edit_a_file, id="conflicting uncommitted work"),
+        pytest.param(commit_locally, id="diverged"),
+        pytest.param(diverge_out_of_sight, id="diverged and not checked out"),
+        pytest.param(hold_main_in_a_worktree, id="checked out in another worktree"),
+    ],
+)
+def test_fast_forward_never_loses_local_work(
+    clone: Path,
+    capsys: pytest.CaptureFixture[str],
+    arrange: Callable[[Path], None],
+) -> None:
+    """A branch that cannot simply catch up is left alone, and the log says so."""
+    merge_on_github(clone)
+    arrange(clone)
+    main = git("-C", clone, "rev-parse", "main")
+    text = (clone / "README.md").read_text()
+    checkouts.fast_forward(clone)
+    assert git("-C", clone, "rev-parse", "main") == main
+    assert (clone / "README.md").read_text() == text
+    prefix = f"{clone}: cannot fast-forward main: "
+    message = capsys.readouterr().out.partition("] ")[2]
+    assert message.startswith(prefix)
+    assert message.removeprefix(prefix).strip() not in {"", "None"}
+
+
+@pytest.mark.parametrize(
+    ("branch", "update"),
+    [
+        pytest.param(
+            "main",
+            (
+                "merge",
+                "--ff-only",
+                "--no-autostash",
+                "--quiet",
+                "refs/remotes/origin/main",
+            ),
+            id="checked out",
+        ),
+        pytest.param(
+            "feat/x",
+            ("fetch", ".", "refs/remotes/origin/main:refs/heads/main"),
+            id="not checked out",
+        ),
+    ],
+)
+def test_fast_forward_commands(
+    clone: Path,
+    spy: Callable[[Any, str], Spy],
+    branch: str,
+    update: tuple[str, ...],
+) -> None:
+    """Only the update itself must succeed; the checks read whatever git prints."""
+    merge_on_github(clone)
+    git("-C", clone, "switch", "--quiet", "-C", branch)
+    sh = spy(checkouts, "sh")
+    checkouts.fast_forward(clone)
+    git_in = ("git", "-C", clone)
+    span = "refs/heads/main..refs/remotes/origin/main"
+    assert sh.calls == [
+        (
+            (*git_in, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"),
+            {"check": False},
+        ),
+        ((*git_in, "rev-list", "--count", span), {"check": False}),
+        ((*git_in, "branch", "--show-current"), {"check": False}),
+        ((*git_in, *update), {}),
+    ]
+
+
+def drop_main(clone: Path) -> None:
+    """Fall behind, then keep only a feature branch locally."""
+    merge_on_github(clone)
+    switch_branch(clone)
+    git("-C", clone, "branch", "--quiet", "-D", "main")
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        pytest.param(stay_current, id="current"),
+        pytest.param(drop_main, id="no local main"),
+    ],
+)
+def test_fast_forward_with_nothing_to_update(
+    clone: Path,
+    capsys: pytest.CaptureFixture[str],
+    arrange: Callable[[Path], None],
+) -> None:
+    """A current or absent local default branch is neither changed nor logged."""
+    arrange(clone)
+    branches = checkouts.local_branches(clone)
+    checkouts.fast_forward(clone)
+    assert checkouts.local_branches(clone) == branches
+    assert not capsys.readouterr().out
+
+
+def test_fast_forwarding_the_tools_own_checkout_mentions_self_update(
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Pulling alone does not rebuild the app or reload the agents."""
+    merge_on_github(clone)
+    monkeypatch.setattr(checkouts, "ROOT", clone.resolve())
+    checkouts.fast_forward(clone)
+    lines = [line.partition("] ")[2] for line in capsys.readouterr().out.splitlines()]
+    assert lines == [
+        f"{clone}: fast-forwarded main by 1 commit(s)",
+        "run `make self-update` if the app, schedule, or Brewfile changed",
+    ]
+
+
+def test_update_clones_goes_through_every_clone(
+    clone: Path,
+    spy: Callable[[Any, str], Spy],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A deleted clone or a failed fetch does not stop the rest being updated."""
+    fall_behind(clone)
+    # Forget the merge, so that only a fetch can find it.
+    git("-C", clone, "update-ref", "refs/remotes/origin/main", "main")
+    gone = clone.parent / "a-gone"
+    broken = clone.parent / "b-broken"
+    broken.mkdir()
+    sh = spy(checkouts, "sh")
+    checkouts.update_clones({clone, gone, broken})
+    fetch = ("fetch", "--prune", "--quiet", "origin")
+    assert sh.calls[:2] == [
+        (("git", "-C", broken, *fetch), {}),
+        (("git", "-C", clone, *fetch), {}),
+    ]
+    out = capsys.readouterr().out
+    assert f"] {broken}: cannot fetch: fatal: not a git repository" in out
+    assert out.endswith(f"] {clone}: fast-forwarded main by 1 commit(s)\n")
+
+
+@pytest.mark.parametrize("state", ["OPEN", "MERGED"])
+def test_cleanup_pulls_merged_work_into_the_owners_clone(
+    clone: Path,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """Once a pull request merges, the clone's own main has its changes.
+
+    The agent may have left main checked out in its worktree, which is removed
+    first so that it does not block the update.
+    """
+    switch_branch(clone)
+    checkout = prepare_checkout(
+        make_repo(),
+        config.prompt("update-deps"),
+        config,
+        State(),
+        clone.parent / "l",
+    )
+    git("-C", checkout.worktree, "commit", "--quiet", "--allow-empty", "-m", "work")
+    git("-C", checkout.worktree, "push", "--quiet", "origin", "HEAD:main")
+    git("-C", checkout.worktree, "switch", "--quiet", "main")
+    entry = Pending(**checkout.model_dump(), pr_number=1, pr_url="u/1")
+    monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _number: state)
+    cleanup_finished(State(pending=[entry]))
+    subject = git("-C", clone, "log", "-1", "--format=%s", "main")
+    assert subject == ("work" if state == "MERGED" else "initial")
 
 
 def test_a_failed_final_lookup_preserves_agent_work_and_its_managed_clone(
@@ -1352,6 +1587,29 @@ def test_in_use_when_lsof_fails(
         code=code,
     )
     assert checkouts.in_use(worktree) is used
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [
+        pytest.param("fcwd\n", id="descriptor printed"),
+        pytest.param("", id="descriptor left out"),
+    ],
+)
+def test_processes_in_pairs_each_process_with_its_directory(
+    tmp_path: Path,
+    no_processes: FakeCommands,
+    descriptor: str,
+) -> None:
+    """Every process inside the worktree is found, and no other.
+
+    Newer lsof versions print the descriptor only when asked for it.
+    """
+    inside = tmp_path.resolve()
+    no_processes.rules.clear()
+    listing = cwd_listing("/", inside, inside / "src", inside.parent, inside)
+    no_processes.on("lsof", stdout=listing.replace("fcwd\n", descriptor))
+    assert checkouts.processes_in(tmp_path) == [2, 3, 5]
 
 
 def test_in_use_without_lsof(

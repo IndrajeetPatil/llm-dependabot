@@ -2,6 +2,7 @@
 
 import datetime as dt
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -35,6 +36,8 @@ if TYPE_CHECKING:
 
     from llm_dependabot.config import Config
     from tests.conftest import FakeCommands, Spy
+
+pytestmark: pytest.MarkDecorator = pytest.mark.usefixtures("no_processes")
 
 TODAY: dt.date = dt.datetime.now().astimezone().date()
 STARTED: dt.datetime = dt.datetime(2026, 11, 26, 9, tzinfo=dt.UTC)
@@ -564,6 +567,126 @@ def test_run_agent_stops_an_agent_that_outlasts_its_timeout(
     assert QuickTimeout.waits == [0.1, None]
 
 
+def test_without_terminal_leaves_out_the_users_shells(commands: FakeCommands) -> None:
+    """Only processes without a terminal are kept, as macOS and Linux show them."""
+    commands.on("ps", stdout="   11 ??\n  222 ttys003\n 3333 ?\n   44 pts/0\n")
+    assert runner.without_terminal([11, 222, 3333, 44]) == [11, 3333]
+    assert commands.calls("ps") == [["-o", "pid=,tty=", "-p", "11,222,3333,44"]]
+
+
+def test_without_terminal_tolerates_ps_failing(
+    commands: FakeCommands,
+    spy: Callable[[Any, str], Spy],
+) -> None:
+    """Once every process has gone, ps fails, and there is nothing to stop."""
+    commands.on("ps", code=1)
+    sh = spy(runner, "sh")
+    assert runner.without_terminal([11]) == []
+    assert sh.calls == [(("ps", "-o", "pid=,tty=", "-p", "11"), {"check": False})]
+
+
+@pytest.mark.parametrize(
+    ("ignore_term", "sent"),
+    [
+        pytest.param(False, ["SIGTERM"], id="cooperative"),
+        pytest.param(True, ["SIGTERM", "SIGKILL"], id="ignores sigterm"),
+    ],
+)
+def test_stop_leftovers_stops_a_process_in_its_own_session(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    ignore_term: bool,
+    sent: list[str],
+) -> None:
+    """A server that detached from the agent is stopped, by force if need be."""
+    handler = "signal.SIG_IGN" if ignore_term else "signal.SIG_DFL"
+    code = (
+        f"import signal, time; signal.signal(signal.SIGTERM, {handler});"
+        " print('ready', flush=True); time.sleep(30)"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as server:
+        assert server.stdout is not None
+        assert server.stdout.readline() == "ready\n"
+        waits: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            """Wait for the signal that should stop the server to do so."""
+            waits.append(seconds)
+            if len(waits) == len(sent):
+                server.wait(5)
+
+        def processes_in(worktree: Path) -> list[int]:
+            """The server, for as long as it runs."""
+            assert worktree == tmp_path
+            return [server.pid] if server.poll() is None else []
+
+        monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=sleep))
+        monkeypatch.setattr(runner, "processes_in", processes_in)
+        try:
+            runner.stop_leftovers(tmp_path, "project p")
+            assert server.poll() == -getattr(signal, sent[-1])
+        finally:
+            server.kill()
+    assert waits == [runner.LEFTOVER_GRACE_SECONDS] * len(sent)
+    assert logged(capsys) == [
+        f"project p: sending {name} to 1 leftover process(es)" for name in sent
+    ]
+
+
+@pytest.mark.parametrize(
+    ("found", "listing", "asked"),
+    [
+        pytest.param(None, "", [], id="unknown"),
+        pytest.param([], "", [], id="none"),
+        pytest.param([11], "11 ttys003\n", ["11"], id="the user's shell"),
+    ],
+)
+def test_stop_leftovers_with_nothing_to_stop(
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    found: list[int] | None,
+    listing: str,
+    asked: list[str],
+) -> None:
+    """Nothing is signalled unless a leftover process is sure to be one."""
+    commands.on("ps", stdout=listing)
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(runner, "processes_in", lambda _worktree: found)
+    monkeypatch.setattr(runner.os, "kill", lambda *args: killed.append(args))
+    runner.stop_leftovers(Path("wt"), "project p")
+    assert killed == []
+    assert [call[-1] for call in commands.calls("ps")] == asked
+
+
+def test_stop_leftovers_tolerates_a_process_exiting_before_the_signal(
+    commands: FakeCommands,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A process that has just gone does not stop the others being signalled."""
+    commands.on("ps", stdout="11 ??\n22 ??\n", times=1)
+    signalled: list[tuple[int, int]] = []
+
+    def gone(pid: int, stop: int) -> None:
+        """Fail as signalling an exited process does."""
+        signalled.append((pid, stop))
+        raise ProcessLookupError
+
+    monkeypatch.setattr(runner, "processes_in", lambda _worktree: [11, 22])
+    monkeypatch.setattr(runner.os, "kill", gone)
+    monkeypatch.setattr(runner, "LEFTOVER_GRACE_SECONDS", 0)
+    runner.stop_leftovers(tmp_path, "project p")
+    assert signalled == [(11, signal.SIGTERM), (22, signal.SIGTERM)]
+
+
 def test_agent_pass_runs_the_committed_prompt(
     config: Config,
     monkeypatch: pytest.MonkeyPatch,
@@ -594,6 +717,7 @@ def test_agent_pass_runs_the_committed_prompt(
         lambda _checkout: {"agent/branch", "agent/extra"},
     )
     watched = spy(runner, "labelling_early")
+    stopped = spy(runner, "stop_leftovers")
     config.label = LABEL
     config.agent = Agent(
         name="echo",
@@ -612,6 +736,7 @@ def test_agent_pass_runs_the_committed_prompt(
     assert watched.calls == [
         ((checkout, repo, LABEL, "project p"), {}),
     ]
+    assert stopped.calls == [((tmp_path, "project p"), {})]
     assert logged(capsys) == [
         f"project p: running agent in {tmp_path} (log: {tmp_path / 'run.log'})",
         "project p: agent exited with code 0",
@@ -780,6 +905,42 @@ def lock_held() -> Iterator[None]:
         assert holder.stdout.readline() == "held\n"
         yield
         holder.kill()
+
+
+def test_a_run_holds_the_lock_that_others_wait_for(
+    commands: FakeCommands,
+    config: Config,
+    make_repo: Callable[..., Repo],
+    monkeypatch: pytest.MonkeyPatch,
+    spy: Callable[[Any, str], Spy],
+) -> None:
+    """Groups due at the same time run one after another, never together."""
+    commands.install("caffeinate")
+    locks = spy(runner.filelock, "FileLock")
+    code = (
+        "import fcntl, sys; f = open(sys.argv[1], 'w');"
+        " fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)"
+    )
+    attempts: list[str] = []
+
+    def process_repo(*_args: object) -> str:
+        """Try to take the lock from another process while the agent would run."""
+        attempt = subprocess.run(
+            [sys.executable, "-c", code, str(runner.LOCK_FILE)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        attempts.append(attempt.stderr)
+        return "done"
+
+    monkeypatch.setattr(runner, "process_repo", process_repo)
+    plan = [(make_repo(), config.prompt("update-deps"))]
+    assert run_plan(config, "python", plan) == ["done"]
+    assert len(attempts) == 1
+    assert "BlockingIOError" in attempts[0]
+    # Without a timeout, a second run waits for the lock instead of giving up.
+    assert locks.calls == [((runner.LOCK_FILE,), {})]
 
 
 @pytest.mark.parametrize(
