@@ -320,8 +320,8 @@ def processes_in(worktree: Path) -> list[int] | None:
         if not listing:
             return None
     root = worktree.resolve()
-    # Each process is three lines: its ID, "fcwd", and its working directory.
-    found = re.findall(r"^p(\d+)\nfcwd\nn(.*)$", listing, re.MULTILINE)
+    # Each process is its ID, "fcwd" in some lsof versions, and its directory.
+    found = re.findall(r"^p(\d+)\n(?:fcwd\n)?n(.*)$", listing, re.MULTILINE)
     return [int(pid) for pid, cwd in found if Path(cwd).is_relative_to(root)]
 
 

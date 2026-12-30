@@ -1589,15 +1589,26 @@ def test_in_use_when_lsof_fails(
     assert checkouts.in_use(worktree) is used
 
 
+@pytest.mark.parametrize(
+    "descriptor",
+    [
+        pytest.param("fcwd\n", id="descriptor printed"),
+        pytest.param("", id="descriptor left out"),
+    ],
+)
 def test_processes_in_pairs_each_process_with_its_directory(
     tmp_path: Path,
     no_processes: FakeCommands,
+    descriptor: str,
 ) -> None:
-    """Every process inside the worktree is found, and no other."""
+    """Every process inside the worktree is found, and no other.
+
+    Newer lsof versions print the descriptor only when asked for it.
+    """
     inside = tmp_path.resolve()
     no_processes.rules.clear()
     listing = cwd_listing("/", inside, inside / "src", inside.parent, inside)
-    no_processes.on("lsof", stdout=listing)
+    no_processes.on("lsof", stdout=listing.replace("fcwd\n", descriptor))
     assert checkouts.processes_in(tmp_path) == [2, 3, 5]
 
 
