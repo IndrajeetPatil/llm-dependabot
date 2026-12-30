@@ -6,6 +6,8 @@ All notable changes to llm-dependabot are recorded here. The format follows
 
 ## Unreleased
 
+## [1.1.0] - 2026-12-31
+
 ### Added
 
 - Add `address-issues` (`.github/prompts/address-issues.md`) to the default
@@ -15,6 +17,9 @@ All notable changes to llm-dependabot are recorded here. The format follows
 - Discover, label, track, recover, and render every pull request opened during
   a single agent run, keeping the shared worktree until all of its pull
   requests finish.
+
+- Show in the dashboard why each job was skipped or failed, and mark
+  transcripts that are empty because the agent wrote nothing.
 
 ### Changed
 
@@ -38,6 +43,9 @@ All notable changes to llm-dependabot are recorded here. The format follows
   recorded branch with a pull request, so a run interrupted after its agent
   opened one is cleaned up when that pull request is merged or closed, instead
   of being kept indefinitely.
+
+- Label completed jobs that have no logged pull-request result as "outcome not
+  recorded" in the dashboard.
 
 ## [1.0.0] - 2026-11-26
 
