@@ -25,7 +25,7 @@ from llm_dependabot.checkouts import (
 from llm_dependabot.github import add_label, branch_prs
 from llm_dependabot.paths import LOCK_FILE, LOG_DIR
 from llm_dependabot.shell import log, sh
-from llm_dependabot.state import Pending, load_state, save_state
+from llm_dependabot.state import load_state, save_state
 
 # How often to look for the run's pull request while the agent works.
 LABEL_POLL_SECONDS = 180
@@ -300,9 +300,7 @@ def process_repo(
 
     for pr in prs:
         log(f"{label}: {pr.state.lower()} pull request {pr.url}")
-        state.pending.append(
-            Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url),
-        )
+    state.pending.extend(checkout.pending(prs))
     if incomplete:
         log(f"{label}: worktree reflog is empty; retaining {checkout.worktree}")
     else:
