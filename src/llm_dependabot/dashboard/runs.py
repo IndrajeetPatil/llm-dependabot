@@ -176,5 +176,5 @@ def collect_runs(config: Config) -> tuple[list[GroupRun], dict[str, str]]:
     if LOG_DIR.is_dir():
         runs += manual_runs(config, logged)
     for entry in load_state().pending:
-        final.setdefault(entry.pr_url, "open")
+        final.setdefault(str(entry.pr_url), "open")
     return sorted(runs, key=lambda r: r.started, reverse=True), final

@@ -7,7 +7,7 @@ import typer
 
 from llm_dependabot import __version__
 from llm_dependabot.checkouts import stale_checkout
-from llm_dependabot.config import is_weekend, load_config
+from llm_dependabot.config import find_named, is_weekend, load_config
 from llm_dependabot.dashboard.render import render_dashboard
 from llm_dependabot.dashboard.runs import NOTHING_DUE, SUMMARY_LABEL
 from llm_dependabot.discovery import discover
@@ -87,7 +87,7 @@ def run(
     chosen = config.group(group)
     repos = discover(config, group)[group]
     if repo is not None:
-        repos = [r for r in repos if r.name in repo]
+        repos = [find_named("repo", repos, name) for name in repo]
     plan = planned_runs(config, chosen, repos, load_state(), prompt or [])
     summary = ", ".join(f"{r.name} {p.name}" for r, p in plan)
     log(f"group {group}: {summary or NOTHING_DUE}")

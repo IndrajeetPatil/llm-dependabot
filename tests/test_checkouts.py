@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import pytest
+from pydantic import HttpUrl
 
 from llm_dependabot import checkouts, runner
 from llm_dependabot.checkouts import (
@@ -362,7 +363,11 @@ def test_cleanup_removes_finished_pull_requests_and_their_managed_clones(
     )
     # Two pull requests from one checkout: worktree names have minute precision.
     pending = [
-        Pending(**checkout.model_dump(), pr_number=number, pr_url=f"u/{number}")
+        Pending(
+            **checkout.model_dump(),
+            pr_number=number,
+            pr_url=HttpUrl(f"https://github.com/octo/project/pull/{number}"),
+        )
         for number in (1, 2)
     ]
     state.pending = pending
@@ -400,7 +405,11 @@ def test_cleanup_removes_a_shared_worktree_once_when_all_prs_finish(
         tmp_path / "l",
     )
     state.pending = [
-        Pending(**checkout.model_dump(), pr_number=number, pr_url=f"u/{number}")
+        Pending(
+            **checkout.model_dump(),
+            pr_number=number,
+            pr_url=HttpUrl(f"https://github.com/octo/project/pull/{number}"),
+        )
         for number in (1, 2)
     ]
     monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _number: "MERGED")
@@ -484,7 +493,11 @@ def test_cleanup_goes_through_every_entry(
         tmp_path / "l",
     )
     entries = [
-        Pending(**checkout.model_dump(), pr_number=number, pr_url=f"u/{number}")
+        Pending(
+            **checkout.model_dump(),
+            pr_number=number,
+            pr_url=HttpUrl(f"https://github.com/octo/project/pull/{number}"),
+        )
         for number in (1, 2)
     ]
     entries[0].clone = in_use
@@ -533,7 +546,7 @@ def test_cleanup_keeps_what_it_cannot_safely_remove(
         log=tmp_path / "l",
         started=dt.datetime(2026, 11, 26, tzinfo=dt.UTC),
         pr_number=1,
-        pr_url="u/1",
+        pr_url=HttpUrl("https://github.com/octo/project/pull/1"),
     )
     state = State(pending=[pending], managed_clones=[vanished, clone])
 
@@ -889,7 +902,11 @@ def test_cleanup_pulls_merged_work_into_the_owners_clone(
     git("-C", checkout.worktree, "commit", "--quiet", "--allow-empty", "-m", "work")
     git("-C", checkout.worktree, "push", "--quiet", "origin", "HEAD:main")
     git("-C", checkout.worktree, "switch", "--quiet", "main")
-    entry = Pending(**checkout.model_dump(), pr_number=1, pr_url="u/1")
+    entry = Pending(
+        **checkout.model_dump(),
+        pr_number=1,
+        pr_url=HttpUrl("https://github.com/octo/project/pull/1"),
+    )
     monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _number: state)
     cleanup_finished(State(pending=[entry]))
     subject = git("-C", clone, "log", "-1", "--format=%s", "main")
@@ -905,7 +922,7 @@ def test_a_failed_final_lookup_preserves_agent_work_and_its_managed_clone(
 ) -> None:
     """An API outage preserves committed and uncommitted work through cleanup."""
     commands.install("caffeinate")
-    config.label = None
+    updated = config.model_copy(update={"label": None})
     save_state(State(managed_clones=[clone]))
 
     def agent(_agent: object, worktree: Path, *_args: object) -> int:
@@ -925,7 +942,7 @@ def test_a_failed_final_lookup_preserves_agent_work_and_its_managed_clone(
     monkeypatch.setattr(runner, "branch_prs", offline)
     prompt = Prompt(name="p", path="README.md", cadence="monthly")
     repo = make_repo()
-    assert runner.run_plan(config, "python", [(repo, prompt)]) == ["project p: failed"]
+    assert runner.run_plan(updated, "python", [(repo, prompt)]) == ["project p: failed"]
 
     saved = load_state()
     [checkout] = saved.recovery
@@ -1144,7 +1161,7 @@ def test_a_recovery_checkout_with_a_pull_request_is_tracked_as_pending(
     pending = Pending(
         **recovery.model_dump(),
         pr_number=9,
-        pr_url="https://github.com/octo/project/pull/9",
+        pr_url=HttpUrl("https://github.com/octo/project/pull/9"),
     )
     assert load_state().recovery == []
     assert load_state().pending == ([pending] if tracked else [])
@@ -2040,7 +2057,7 @@ def test_cleanup_keeps_shared_worktree_while_recovery_checkout_remains(
     pending = Pending(
         **checkout.model_dump(),
         pr_number=5,
-        pr_url="https://github.com/octo/project/pull/5",
+        pr_url=HttpUrl("https://github.com/octo/project/pull/5"),
     )
     monkeypatch.setattr(checkouts, "pr_state", lambda _repo, _num: "MERGED")
 

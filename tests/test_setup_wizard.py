@@ -149,8 +149,12 @@ def test_ensure_signed_in_waits_for_the_agent(
     """Setup waits until the agent's sign-in check passes."""
     commands.install("gh")
     commands.on("agent", "whoami", code=1, times=2)
-    config.agent = config.agent.model_copy(update={"check": ["agent", "whoami"]})
-    ensure_signed_in(config)
+    updated = config.model_copy(
+        update={
+            "agent": config.agent.model_copy(update={"check": ["agent", "whoami"]}),
+        },
+    )
+    ensure_signed_in(updated)
     assert len(commands.calls("agent")) == 3
     failed = (
         "echo",
@@ -230,8 +234,8 @@ def test_check_owner(
     )
     commands.on("gh", "api user", stdout=f"{case.login}\n")
     terminal.replies = case.replies
-    check_owner(config)
-    assert config.owner == case.owner
+    updated = check_owner(config)
+    assert updated.owner == case.owner
     assert setup_wizard.CONFIG_FILE.read_text() == (
         f"# comment\nowner: {case.owner}\nother: owner: x\n---\nowner: octo\n"
     )
@@ -244,6 +248,33 @@ def test_check_owner(
             ask("Set owner to 'hubot' in config.yaml?"),
         ]
     assert terminal.transcript == [step("Repository owner"), *shown]
+
+
+@pytest.mark.parametrize(
+    "bad_login",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("-bad", id="leading hyphen"),
+        pytest.param("evil\nowner: x", id="newline injection"),
+    ],
+)
+def test_check_owner_rejects_invalid_github_login(
+    commands: FakeCommands,
+    terminal: Terminal,
+    config: Config,
+    bad_login: str,
+) -> None:
+    """An invalid login from gh fails before touching config.yaml."""
+    original = "# comment\nowner: octo\n"
+    setup_wizard.CONFIG_FILE.write_text(original, encoding="utf-8")
+    commands.on("gh", "api user", stdout=f"{bad_login}\n")
+    with pytest.raises(typer.Exit):
+        check_owner(config)
+    assert setup_wizard.CONFIG_FILE.read_text(encoding="utf-8") == original
+    assert terminal.transcript == [
+        step("Repository owner"),
+        error(f"invalid GitHub login returned by gh: {bad_login!r}"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -264,15 +295,15 @@ def test_ensure_clone_root(
 ) -> None:
     """A missing clone root is created, with its parents, only if the user agrees."""
     root = config.clone_root / "nested/clones"
-    config.clone_root = root
+    updated = config.model_copy(update={"clone_root": root})
     if exists:
         root.mkdir(parents=True)
     terminal.replies = replies
     if created:
-        ensure_clone_root(config)
+        ensure_clone_root(updated)
     else:
         with pytest.raises(typer.Exit):
-            ensure_clone_root(config)
+            ensure_clone_root(updated)
     assert root.is_dir() is created
     question = [ask(f"{root} does not exist. Create it?")] if replies else []
     outcome = (
@@ -299,12 +330,15 @@ def private_listing(monkeypatch: pytest.MonkeyPatch, config: Config) -> None:
 
     def owned_repos(listed_for: Config, visibility: str) -> list[GitHubRepo]:
         """The private repositories of the configured owner."""
-        assert (listed_for, visibility) == (config, "private")
+        assert (
+            listed_for.model_copy(update={"private_repos": frozenset()}),
+            visibility,
+        ) == (config, "private")
         return listing
 
     def prompts_in(repo: Repo, looked_up_for: Config) -> tuple[str, ...]:
         """The update-deps prompt, for the repositories that carry one."""
-        assert looked_up_for is config
+        assert looked_up_for.model_copy(update={"private_repos": frozenset()}) == config
         return ("update-deps",) if repo.name in with_prompts else ()
 
     monkeypatch.setattr(setup_wizard, "owned_repos", owned_repos)
@@ -338,13 +372,13 @@ def test_choose_private_repos(
     """Only private repositories with prompts are offered, one question each."""
     if existing is not None:
         setup_wizard.PRIVATE_FILE.write_text(existing)
-        config.private_repos = frozenset({"old"})
+        config = config.model_copy(update={"private_repos": frozenset({"old"})})
     terminal.replies = replies
-    choose_private_repos(config)
+    updated = choose_private_repos(config)
     written = setup_wizard.PRIVATE_FILE.read_text()
     if existing is None or replies[0]:
         assert written == HEADER + yaml.safe_dump({"repos": chosen})
-    assert config.private_repos == frozenset(chosen)
+    assert updated.private_repos == frozenset(chosen)
     redo = [
         ("echo", "private.yaml already lists 1 repositories"),
         ("confirm", "Choose them again (rewrites private.yaml)?", {}),
@@ -452,11 +486,17 @@ def test_run_setup_runs_every_step_in_order(
         "ensure_full_disk_access": (config,),
     }
     ran: list[tuple[str, tuple[object, ...]]] = []
+
+    def record(name: str, *args: object) -> object:
+        """Record the step call and pass any Config argument onward."""
+        ran.append((name, args))
+        return args[0] if args else None
+
     for name in steps:
         monkeypatch.setattr(
             setup_wizard,
             name,
-            lambda *args, name=name: ran.append((name, args)),
+            lambda *args, name=name: record(name, *args),
         )
     run_setup(config)
     assert ran == list(steps.items())

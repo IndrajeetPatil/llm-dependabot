@@ -3,10 +3,10 @@
 import datetime as dt
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import HttpUrl, PositiveInt, TypeAdapter
 from pydantic.alias_generators import to_camel
 
-from llm_dependabot.config import Strict
+from llm_dependabot.config import NonEmptyStr, Strict
 from llm_dependabot.shell import sh, succeeds
 
 if TYPE_CHECKING:
@@ -14,17 +14,18 @@ if TYPE_CHECKING:
 
     from llm_dependabot.config import Config, PullRequestLabel
 
+type PrState = Literal["OPEN", "CLOSED", "MERGED"]
 FINISHED_PR_STATES = frozenset({"MERGED", "CLOSED"})
 
 
 class Repo(Strict, frozen=True):
     """An owned repository eligible for agent runs."""
 
-    owner: str
-    name: str
-    default_branch: str
+    owner: NonEmptyStr
+    name: NonEmptyStr
+    default_branch: NonEmptyStr
     # Names of the configured prompts the repository carries.
-    prompts: tuple[str, ...] = ()
+    prompts: tuple[NonEmptyStr, ...] = ()
 
     @property
     def full_name(self) -> str:
@@ -32,20 +33,20 @@ class Repo(Strict, frozen=True):
         return f"{self.owner}/{self.name}"
 
 
-class GitHubModel(BaseModel, strict=True, alias_generator=to_camel):
+class GitHubModel(Strict, frozen=True, alias_generator=to_camel):
     """An object in gh's JSON output, with camelCase keys."""
 
 
 class Named(GitHubModel):
     """An object of which only the name matters: a language or a branch."""
 
-    name: str
+    name: NonEmptyStr
 
 
 class GitHubRepo(GitHubModel):
     """A repository as gh repo list reports it."""
 
-    name: str
+    name: NonEmptyStr
     visibility: Literal["PUBLIC", "PRIVATE", "INTERNAL"]
     primary_language: Named | None
     # Empty repositories have no default branch.
@@ -65,14 +66,14 @@ class GitHubRepo(GitHubModel):
 class PullRequestState(GitHubModel):
     """The state of a pull request as gh pr view reports it."""
 
-    state: Literal["OPEN", "CLOSED", "MERGED"]
+    state: PrState
 
 
 class PullRequest(PullRequestState):
     """A pull request as gh pr list reports it."""
 
-    number: int
-    url: str
+    number: PositiveInt
+    url: HttpUrl
     created_at: dt.datetime
 
 
@@ -113,7 +114,7 @@ def has_prompt(repo: Repo, prompt_path: str) -> bool:
     )
 
 
-def pr_state(repo: str, number: int) -> str:
+def pr_state(repo: str, number: int) -> PrState:
     """The state of a pull request: OPEN, CLOSED, or MERGED."""
     return gh_json(
         PullRequestState,

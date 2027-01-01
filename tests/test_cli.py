@@ -6,6 +6,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import HttpUrl
 from typer.testing import CliRunner
 
 from llm_dependabot import __version__, cli
@@ -87,6 +88,14 @@ def test_an_unknown_group_fails() -> None:
     assert "unknown group 'nope'" in result.output
 
 
+@pytest.mark.usefixtures("discovered")
+def test_an_unknown_repo_fails() -> None:
+    """An unknown --repo fails with the group's discovered repositories."""
+    result = runner.invoke(app, ["run", "python", "--repo", "missing"])
+    assert result.exit_code == 1
+    assert "unknown repo 'missing'; choose from ['app', 'lib']" in result.output
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -124,7 +133,7 @@ def test_status_shows_the_schedule_and_pending_pull_requests(home: Path) -> None
                     log=home / "l",
                     started=dt.datetime(2026, 11, 24, 10, tzinfo=dt.UTC),
                     pr_number=1,
-                    pr_url="https://github.com/octo/app/pull/1",
+                    pr_url=HttpUrl("https://github.com/octo/app/pull/1"),
                 ),
             ],
         ),
@@ -259,14 +268,20 @@ def test_setup_needs_a_terminal(
 @pytest.mark.parametrize("skip_weekends", [True, False])
 def test_status_mentions_skipped_weekends_only_when_on(
     config: Config,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     skip_weekends: bool,
 ) -> None:
     """The weekend note appears only when scheduled jobs skip weekends."""
-    config.skip_weekends = skip_weekends
-    config.groups = [
-        g for g in config.groups if g.weekday not in {"Saturday", "Sunday"}
-    ]
+    updated = config.model_copy(
+        update={
+            "skip_weekends": skip_weekends,
+            "groups": [
+                g for g in config.groups if g.weekday not in {"Saturday", "Sunday"}
+            ],
+        },
+    )
+    monkeypatch.setattr(cli, "load_config", lambda: updated)
     result = runner.invoke(app, ["status"])
     assert ("skip Saturdays and Sundays" in result.output) is skip_weekends
 

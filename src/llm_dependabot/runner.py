@@ -10,6 +10,7 @@ from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING
 
 import filelock
+from pydantic import ConfigDict, NonNegativeInt, TypeAdapter, ValidationError
 
 from llm_dependabot.checkouts import (
     SkipRepoError,
@@ -33,6 +34,7 @@ LABEL_POLL_SECONDS = 180
 TERMINATE_GRACE_SECONDS = 30
 # How long processes an agent left behind get to act on each signal.
 LEFTOVER_GRACE_SECONDS = 5
+_GIT_CONFIG_COUNT = TypeAdapter(NonNegativeInt, config=ConfigDict(strict=True))
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -68,7 +70,12 @@ def planned_runs(
 def agent_env() -> dict[str, str]:
     """Subprocess environment forcing git reflogs in the agent's worktrees."""
     env = dict(os.environ)
-    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    raw_count = env.get("GIT_CONFIG_COUNT", "0")
+    try:
+        count = _GIT_CONFIG_COUNT.validate_json(raw_count)
+    except ValidationError as exc:
+        msg = f"invalid GIT_CONFIG_COUNT: {raw_count!r}"
+        raise ValueError(msg) from exc
     env["GIT_CONFIG_COUNT"] = str(count + 1)
     env[f"GIT_CONFIG_KEY_{count}"] = "core.logAllRefUpdates"
     env[f"GIT_CONFIG_VALUE_{count}"] = "always"
@@ -311,7 +318,7 @@ def process_repo(
             if pr.number not in labelled:
                 label_pr(repo, pr, config.label, label)
     if code != 0:
-        urls = ", ".join(pr.url for pr in prs)
+        urls = ", ".join(str(pr.url) for pr in prs)
         msg = f"agent exited with code {code}; tracking {urls} for cleanup"
         raise RuntimeError(msg)
     refs = ", ".join(f"#{pr.number}" for pr in prs)
