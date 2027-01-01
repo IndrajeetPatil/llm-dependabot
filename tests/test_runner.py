@@ -37,7 +37,10 @@ if TYPE_CHECKING:
     from llm_dependabot.config import Config
     from tests.conftest import FakeCommands, Spy
 
-pytestmark: pytest.MarkDecorator = pytest.mark.usefixtures("no_processes")
+pytestmark: pytest.MarkDecorator = pytest.mark.usefixtures(
+    "no_processes",
+    "no_grace",
+)
 
 TODAY: dt.date = dt.datetime.now().astimezone().date()
 STARTED: dt.datetime = dt.datetime(2026, 11, 26, 9, tzinfo=dt.UTC)
@@ -47,6 +50,16 @@ LABEL: PullRequestLabel = PullRequestLabel(name="bot", color="5fbfae")
 def logged(capsys: pytest.CaptureFixture[str]) -> list[str]:
     """The messages logged so far, without their timestamps."""
     return [line.partition("] ")[2] for line in capsys.readouterr().out.splitlines()]
+
+
+@pytest.fixture
+def no_grace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give leftover processes no real time to act on each signal.
+
+    Otherwise a mutant that signals when nothing is left over sleeps through
+    the grace period in several tests, and mutmut reports a timeout.
+    """
+    monkeypatch.setattr(runner, "LEFTOVER_GRACE_SECONDS", 0)
 
 
 @pytest.fixture
@@ -680,7 +693,6 @@ def test_stop_leftovers_tolerates_a_process_exiting_before_the_signal(
 
     monkeypatch.setattr(runner, "processes_in", lambda _worktree: [11, 22])
     monkeypatch.setattr(runner.os, "kill", gone)
-    monkeypatch.setattr(runner, "LEFTOVER_GRACE_SECONDS", 0)
     runner.stop_leftovers(tmp_path, "project p")
     assert signalled == [(11, signal.SIGTERM), (22, signal.SIGTERM)]
 
