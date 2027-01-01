@@ -15,6 +15,7 @@ from llm_dependabot.checkouts import (
     SkipRepoError,
     cleanup_finished,
     discovery_incomplete,
+    git,
     prepare_checkout,
     processes_in,
     remove_checkout,
@@ -146,14 +147,7 @@ def stop_leftovers(worktree: Path, label: str) -> None:
 
 def current_branch(checkout: Checkout) -> str:
     """The branch checked out in the worktree, which the agent may have changed."""
-    current = sh(
-        "git",
-        "-C",
-        checkout.worktree,
-        "branch",
-        "--show-current",
-        check=False,
-    )
+    current = git(checkout.worktree, "branch", "--show-current", check=False)
     return current or checkout.branch
 
 

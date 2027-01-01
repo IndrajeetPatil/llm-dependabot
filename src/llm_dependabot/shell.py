@@ -27,11 +27,10 @@ def fail(message: str) -> NoReturn:
     raise typer.Exit(1)
 
 
-def sh(*args: str | Path, cwd: Path | None = None, check: bool = True) -> str:
+def sh(*args: str | Path, check: bool = True) -> str:
     """Run a command and return its stripped standard output."""
     result = subprocess.run(
         args,
-        cwd=cwd,
         capture_output=True,
         encoding="utf-8",
         stdin=subprocess.DEVNULL,
