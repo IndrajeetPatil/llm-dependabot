@@ -253,11 +253,9 @@ def test_current_branch_tolerates_git_failing(
     tmp_path: Path,
 ) -> None:
     """Outside a Git worktree, the run's own branch is assumed."""
-    sh = spy(runner, "sh")
+    git = spy(runner, "git")
     assert current_branch(checkout_in(tmp_path)) == "chore/update-deps-1"
-    assert sh.calls == [
-        (("git", "-C", tmp_path, "branch", "--show-current"), {"check": False}),
-    ]
+    assert git.calls == [((tmp_path, "branch", "--show-current"), {"check": False})]
 
 
 @pytest.mark.parametrize("works", [True, False])

@@ -12,7 +12,6 @@ from llm_dependabot.shell import fail, interactive, log, notify, sh, succeeds
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.conftest import FakeCommands, Spy
 
@@ -54,12 +53,6 @@ def test_sh_returns_stripped_output(commands: FakeCommands) -> None:
     assert commands.calls("tool") == [["arg"]]
 
 
-def test_sh_runs_in_the_directory(tmp_path: Path) -> None:
-    """A command runs in the requested working directory."""
-    cwd = sh(sys.executable, "-c", "import os; print(os.getcwd())", cwd=tmp_path)
-    assert cwd == str(tmp_path.resolve())
-
-
 def test_sh_raises_on_failure_by_default(commands: FakeCommands) -> None:
     """A failing command raises unless the caller opts out."""
     commands.on("tool", stdout="partial", code=1)
@@ -77,7 +70,6 @@ def test_sh_options(spy: Callable[[Any, str], Spy], commands: FakeCommands) -> N
         (
             (("tool",),),
             {
-                "cwd": None,
                 "capture_output": True,
                 "encoding": "utf-8",
                 "stdin": subprocess.DEVNULL,
