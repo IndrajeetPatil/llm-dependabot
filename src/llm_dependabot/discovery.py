@@ -16,12 +16,10 @@ PUBLIC = "PUBLIC"
 
 def group_for(language: str, config: Config) -> str | None:
     """The group a primary language belongs to, if any."""
-    for group in config.groups:
-        if language in group.languages:
-            return group.name
-    for group in config.groups:
-        if CATCH_ALL in group.languages:
-            return group.name
+    for wanted in (language, CATCH_ALL):
+        for group in config.groups:
+            if wanted in group.languages:
+                return group.name
     return None
 
 

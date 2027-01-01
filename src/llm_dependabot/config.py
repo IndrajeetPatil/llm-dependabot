@@ -97,6 +97,14 @@ class PullRequestLabel(Strict, frozen=True):
     description: str = ""
 
 
+def find_named[T: (Group, Prompt)](kind: str, items: list[T], name: str) -> T:
+    """The item with this name, or fail listing the configured ones."""
+    by_name = {item.name: item for item in items}
+    if name not in by_name:
+        fail(f"unknown {kind} {name!r}; choose from {list(by_name)}")
+    return by_name[name]
+
+
 class Config(Strict):
     """The validated contents of config.yaml, plus the private repositories."""
 
@@ -155,19 +163,11 @@ class Config(Strict):
 
     def prompt(self, name: str) -> Prompt:
         """The prompt with this name, or fail listing the configured ones."""
-        prompt = next((p for p in self.prompts if p.name == name), None)
-        if prompt is None:
-            choices = [p.name for p in self.prompts]
-            fail(f"unknown prompt {name!r}; choose from {choices}")
-        return prompt
+        return find_named("prompt", self.prompts, name)
 
     def group(self, name: str) -> Group:
         """The group with this name, or fail listing the configured ones."""
-        group = next((g for g in self.groups if g.name == name), None)
-        if group is None:
-            choices = [g.name for g in self.groups]
-            fail(f"unknown group {name!r}; choose from {choices}")
-        return group
+        return find_named("group", self.groups, name)
 
 
 class PrivateRepos(Strict):
