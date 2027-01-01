@@ -3,15 +3,15 @@
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Final, Literal, cast, get_args
+from typing import Annotated, Final, Literal, cast, get_args
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     Field,
     PositiveFloat,
     ValidationError,
-    field_validator,
     model_validator,
 )
 
@@ -112,7 +112,7 @@ class Config(Strict):
     # A reverse-DNS prefix you own, such as com.example; see bundle_id.
     bundle_id_prefix: str = Field(pattern=r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$")
     prompts: list[Prompt] = Field(min_length=1)
-    clone_root: Path
+    clone_root: Annotated[Path, AfterValidator(Path.expanduser)]
     agent: Agent
     agent_timeout_hours: PositiveFloat
     cleanup_interval_hours: PositiveFloat
@@ -120,7 +120,7 @@ class Config(Strict):
     label: PullRequestLabel | None = None
     groups: list[Group]
     # Filled in from private.yaml, never from config.yaml.
-    private_repos: frozenset[str] = Field(default=frozenset(), exclude=True)
+    private_repos: frozenset[str] = frozenset()
 
     @property
     def bundle_id(self) -> str:
@@ -130,11 +130,6 @@ class Config(Strict):
     def launchd_label(self, job: str) -> str:
         """The launchd label of a job, such as a group's run or the cleanup."""
         return f"{self.bundle_id}.{job}"
-
-    @field_validator("clone_root")
-    @classmethod
-    def _expand(cls, value: Path) -> Path:
-        return value.expanduser()
 
     @model_validator(mode="after")
     def _consistent(self) -> Config:
