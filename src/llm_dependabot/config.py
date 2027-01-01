@@ -8,7 +8,6 @@ from typing import Final, Literal, cast, get_args
 import yaml
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     PositiveFloat,
     ValidationError,
@@ -41,26 +40,20 @@ PROMPT = "{prompt}"
 TIMEOUT_HOURS = "{timeout_hours}"
 
 
-class Strict(BaseModel):
+class Strict(BaseModel, strict=True, extra="forbid"):
     """A model that rejects unknown keys and never coerces between types."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
 
-
-class Prompt(Strict):
+class Prompt(Strict, frozen=True):
     """A prompt that repositories opt into by committing it at `path`."""
-
-    model_config = ConfigDict(frozen=True)
 
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     path: str
     cadence: Cadence = WEEKLY
 
 
-class Group(Strict):
+class Group(Strict, frozen=True):
     """Repositories of some primary languages, run weekly at one time."""
-
-    model_config = ConfigDict(frozen=True)
 
     name: str
     languages: list[str]
@@ -74,10 +67,8 @@ class Group(Strict):
         return self.cadence.get(prompt.name, prompt.cadence)
 
 
-class Agent(Strict):
+class Agent(Strict, frozen=True):
     """The coding agent that runs each prompt, and how to call it."""
-
-    model_config = ConfigDict(frozen=True)
 
     name: str
     command: list[str] = Field(min_length=1)
@@ -98,10 +89,8 @@ class Agent(Strict):
         return argv, PROMPT not in self.command
 
 
-class PullRequestLabel(Strict):
+class PullRequestLabel(Strict, frozen=True):
     """The label added to every pull request a run opens."""
-
-    model_config = ConfigDict(frozen=True)
 
     name: str
     color: str = Field(pattern=r"^[0-9a-fA-F]{6}$")
