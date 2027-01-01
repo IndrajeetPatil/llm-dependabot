@@ -3,7 +3,7 @@
 import datetime as dt
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from pydantic.alias_generators import to_camel
 
 from llm_dependabot.config import Strict
@@ -17,10 +17,8 @@ if TYPE_CHECKING:
 FINISHED_PR_STATES = frozenset({"MERGED", "CLOSED"})
 
 
-class Repo(Strict):
+class Repo(Strict, frozen=True):
     """An owned repository eligible for agent runs."""
-
-    model_config = ConfigDict(frozen=True)
 
     owner: str
     name: str
@@ -34,20 +32,12 @@ class Repo(Strict):
         return f"{self.owner}/{self.name}"
 
 
-class GitHubModel(BaseModel):
+class GitHubModel(BaseModel, strict=True, alias_generator=to_camel):
     """An object in gh's JSON output, with camelCase keys."""
 
-    model_config = ConfigDict(strict=True, alias_generator=to_camel)
 
-
-class Language(GitHubModel):
-    """A repository's primary language."""
-
-    name: str
-
-
-class BranchRef(GitHubModel):
-    """A reference to a branch, such as the default one."""
+class Named(GitHubModel):
+    """An object of which only the name matters: a language or a branch."""
 
     name: str
 
@@ -57,9 +47,9 @@ class GitHubRepo(GitHubModel):
 
     name: str
     visibility: Literal["PUBLIC", "PRIVATE", "INTERNAL"]
-    primary_language: Language | None
+    primary_language: Named | None
     # Empty repositories have no default branch.
-    default_branch_ref: BranchRef | None
+    default_branch_ref: Named | None
 
     def repo(self, owner: str) -> Repo:
         """The repository, for one that has a default branch."""
@@ -72,19 +62,18 @@ class GitHubRepo(GitHubModel):
         )
 
 
-class PullRequest(GitHubModel):
-    """A pull request as gh pr list reports it."""
-
-    number: int
-    url: str
-    state: Literal["OPEN", "CLOSED", "MERGED"]
-    created_at: dt.datetime
-
-
 class PullRequestState(GitHubModel):
     """The state of a pull request as gh pr view reports it."""
 
     state: Literal["OPEN", "CLOSED", "MERGED"]
+
+
+class PullRequest(PullRequestState):
+    """A pull request as gh pr list reports it."""
+
+    number: int
+    url: str
+    created_at: dt.datetime
 
 
 def gh_json[T](kind: type[T], *args: str) -> T:
