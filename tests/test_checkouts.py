@@ -170,10 +170,10 @@ def test_prepare_checkout_commands(
     ]
     assert [options for _, options in sh.calls] == [
         {"check": False},
-        {},
+        {"check": True},
         {"check": False},
-        {},
-        {},
+        {"check": True},
+        {"check": True},
     ]
 
 
@@ -323,7 +323,7 @@ def test_clone_is_disposable_commands(
     """Each check runs git in the clone and fails on a git error."""
     sh = spy(checkouts, "sh")
     assert clone_is_disposable(clone) == (True, "")
-    check: dict[str, bool] = {}
+    check: dict[str, bool] = {"check": True}
     assert sh.calls == [
         (("git", "-C", clone, *checkouts.STATUS), check),
         (("git", "-C", clone, "stash", "list"), check),
@@ -794,7 +794,7 @@ def test_fast_forward_commands(
         ),
         ((*git_in, "rev-list", "--count", span), {"check": False}),
         ((*git_in, "branch", "--show-current"), {"check": False}),
-        ((*git_in, *update), {}),
+        ((*git_in, *update), {"check": True}),
     ]
 
 
@@ -857,8 +857,8 @@ def test_update_clones_goes_through_every_clone(
     checkouts.update_clones({clone, gone, broken})
     fetch = ("fetch", "--prune", "--quiet", "origin")
     assert sh.calls[:2] == [
-        (("git", "-C", broken, *fetch), {}),
-        (("git", "-C", clone, *fetch), {}),
+        (("git", "-C", broken, *fetch), {"check": True}),
+        (("git", "-C", clone, *fetch), {"check": True}),
     ]
     out = capsys.readouterr().out
     assert f"] {broken}: cannot fetch: fatal: not a git repository" in out
@@ -1308,9 +1308,9 @@ def test_recovery_work_commands(
     assert checkouts.recovery_work(checkout) is None
     git_in = ("git", "-C", checkout.worktree)
     head = f"refs/heads/{checkout.branch}"
-    check: dict[str, bool] = {}
+    check: dict[str, bool] = {"check": True}
     assert sh.calls == [
-        (("lsof", "-a", "-d", "cwd", "-Fn"), check),
+        (("lsof", "-a", "-d", "cwd", "-Fn"), {}),
         (
             (
                 "git",
@@ -1415,7 +1415,7 @@ def test_a_missing_worktree_checks_only_the_recorded_branches(
     sh = spy(checkouts, "sh")
     assert checkouts.recovery_work(checkout) is None
     refs = ("git", "-C", clone, "for-each-ref")
-    check: dict[str, bool] = {}
+    check: dict[str, bool] = {"check": True}
     assert sh.calls == [
         (("git", "-C", clone, "stash", "list", "--format=%gs"), check),
         ((*refs, "--format=%(refname)", "refs/heads/never-created"), check),
@@ -1674,7 +1674,7 @@ def test_local_branches_reads_git_branches(
                 "--format=%(refname:short)",
                 "refs/heads",
             ),
-            {},
+            {"check": True},
         ),
     ]
 
@@ -1765,7 +1765,7 @@ def test_worktree_branches_tracks_only_worktree_branches_beyond_baseline(
                 "--format=%(refname:short)",
                 "refs/heads",
             ),
-            {},
+            {"check": True},
         ),
         (("git", "-C", clone, "worktree", "list", "--porcelain"), {"check": False}),
         (
@@ -1960,7 +1960,7 @@ def test_nested_worktree_branches_and_work_are_tracked_without_owner_worktree(
     assert checkouts.recovery_work(checkout) == "local"
     assert (
         ("git", "-C", nested_wt, "log", "--oneline", "HEAD", "--not", "--remotes"),
-        {},
+        {"check": True},
     ) in sh.calls
 
     checkouts.sync_branches(checkout)

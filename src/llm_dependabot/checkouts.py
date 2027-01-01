@@ -27,10 +27,20 @@ class SkipRepoError(Exception):
     """A repository cannot be processed this run."""
 
 
+def git(directory: Path, *args: str | Path, check: bool = True) -> str:
+    """Run git in a clone or worktree and return its stripped standard output."""
+    return sh("git", "-C", directory, *args, check=check)
+
+
 def default_branch(clone: Path) -> str:
     """The default branch of the clone's origin, or main when unrecorded."""
-    git = ("git", "-C", clone)
-    head = sh(*git, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False)
+    head = git(
+        clone,
+        "symbolic-ref",
+        "--short",
+        "refs/remotes/origin/HEAD",
+        check=False,
+    )
     return head.removeprefix("origin/") or "main"
 
 
@@ -43,16 +53,15 @@ def stale_checkout(root: Path) -> str | None:
     """
     if not (root / ".git").exists():
         return None
-    git = ("git", "-C", root)
     default = default_branch(root)
-    branch = sh(*git, "branch", "--show-current", check=False) or "a detached HEAD"
+    branch = git(root, "branch", "--show-current", check=False) or "a detached HEAD"
     if branch != default:
         return (
             f"{root} has {branch} checked out, not {default}, and scheduled runs"
             f" use that code; run `git switch {default}`, then `make self-update`"
         )
-    sh(*git, "fetch", "--quiet", "origin", default, check=False)
-    behind = sh(*git, "rev-list", "--count", f"HEAD..origin/{default}", check=False)
+    git(root, "fetch", "--quiet", "origin", default, check=False)
+    behind = git(root, "rev-list", "--count", f"HEAD..origin/{default}", check=False)
     if behind in {"", "0"}:
         return None
     return (
@@ -68,21 +77,20 @@ def fast_forward(clone: Path) -> None:
     checked out in another worktree, or uncommitted changes to the same files.
     The branch is then left alone until a later run or cleanup tries again.
     """
-    git = ("git", "-C", clone)
     default = default_branch(clone)
     remote = f"refs/remotes/origin/{default}"
     local = f"refs/heads/{default}"
-    behind = sh(*git, "rev-list", "--count", f"{local}..{remote}", check=False)
+    behind = git(clone, "rev-list", "--count", f"{local}..{remote}", check=False)
     # The count is empty when the clone has no local default branch.
     if behind in {"", "0"}:
         return
-    if sh(*git, "branch", "--show-current", check=False) == default:
+    if git(clone, "branch", "--show-current", check=False) == default:
         # Autostash could leave conflicts behind with nobody there to fix them.
         update = ("merge", "--ff-only", "--no-autostash", "--quiet", remote)
     else:
         update = ("fetch", ".", f"{remote}:{local}")
     try:
-        sh(*git, *update)
+        git(clone, *update)
     except subprocess.CalledProcessError as exc:
         log(f"{clone}: cannot fast-forward {default}: {exc.stderr}")
         return
@@ -97,7 +105,7 @@ def update_clones(clones: set[Path]) -> None:
         if not clone.exists():
             continue
         try:
-            sh("git", "-C", clone, "fetch", "--prune", "--quiet", "origin")
+            git(clone, "fetch", "--prune", "--quiet", "origin")
         except subprocess.CalledProcessError as exc:
             log(f"{clone}: cannot fetch: {exc.stderr}")
             continue
@@ -106,7 +114,7 @@ def update_clones(clones: set[Path]) -> None:
 
 def remote_matches(clone: Path, repo: Repo) -> bool:
     """Whether the clone's origin is the repository on GitHub."""
-    url = sh("git", "-C", clone, "remote", "get-url", "origin", check=False)
+    url = git(clone, "remote", "get-url", "origin", check=False)
     return url.lower().removesuffix(".git").endswith(repo.full_name.lower())
 
 
@@ -114,8 +122,7 @@ def local_branches(clone: Path) -> set[str]:
     """Every local branch name in `clone`, or empty when `clone` is absent."""
     if not (clone / ".git").exists():
         return set()
-    output = sh("git", "-C", clone, "for-each-ref", "--format=%(refname:short)",
-                "refs/heads")  # fmt: skip
+    output = git(clone, "for-each-ref", "--format=%(refname:short)", "refs/heads")
     return set(output.splitlines())
 
 
@@ -124,8 +131,7 @@ def run_worktrees(checkout: Checkout) -> list[Path]:
     if not checkout.worktree.exists():
         return []
     root = checkout.worktree.resolve()
-    output = sh("git", "-C", checkout.clone, "worktree", "list", "--porcelain",
-                check=False)  # fmt: skip
+    output = git(checkout.clone, "worktree", "list", "--porcelain", check=False)
     found = [
         Path(line.removeprefix("worktree "))
         for line in output.splitlines()
@@ -145,9 +151,9 @@ def worktree_branches(checkout: Checkout) -> set[str]:
         return set()
     seen: set[str] = set()
     for wt in run_worktrees(checkout):
-        if current := sh("git", "-C", wt, "branch", "--show-current", check=False):
+        if current := git(wt, "branch", "--show-current", check=False):
             seen.add(current)
-        reflog = sh("git", "-C", wt, "reflog", "--format=%gs", check=False)
+        reflog = git(wt, "reflog", "--format=%gs", check=False)
         for line in reflog.splitlines():
             if line.startswith("checkout: moving from "):
                 parts = line.split()
@@ -157,16 +163,13 @@ def worktree_branches(checkout: Checkout) -> set[str]:
 
 def discovery_incomplete(checkout: Checkout) -> bool:
     """Whether missing worktree reflogs hide newly created clone branches."""
-    if not checkout.worktree.exists() or not (heads := local_branches(checkout.clone)):
+    if not checkout.worktree.exists():
         return False
-    unrecorded = (
-        heads - set(checkout.baseline_branches) - set(checkout.recorded_branches)
-    )
-    if not unrecorded:
+    known = {*checkout.baseline_branches, *checkout.recorded_branches}
+    if local_branches(checkout.clone) <= known:
         return False
     return any(
-        (wt / ".git").exists()
-        and not sh("git", "-C", wt, "reflog", "--format=%gs", check=False)
+        (wt / ".git").exists() and not git(wt, "reflog", "--format=%gs", check=False)
         for wt in run_worktrees(checkout)
     )
 
@@ -208,7 +211,7 @@ def prepare_checkout(
         state.managed_clones.append(clone)
         save_state(state)
 
-    sh("git", "-C", clone, "fetch", "--prune", "--quiet", "origin")
+    git(clone, "fetch", "--prune", "--quiet", "origin")
     fast_forward(clone)
     baseline = sorted(local_branches(clone))
     started = dt.datetime.now(dt.UTC).replace(microsecond=0)
@@ -223,9 +226,7 @@ def prepare_checkout(
         started=started,
     )
     WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
-    sh(
-        "git",
-        "-C",
+    git(
         clone,
         "worktree",
         "add",
@@ -245,11 +246,10 @@ def remove_checkout(checkout: Checkout) -> None:
     if not clone.exists():
         return
     if checkout.worktree.exists():
-        sh("git", "-C", clone, "worktree", "remove", "--force", checkout.worktree,
-           check=False)  # fmt: skip
-    sh("git", "-C", clone, "worktree", "prune", check=False)
+        git(clone, "worktree", "remove", "--force", checkout.worktree, check=False)
+    git(clone, "worktree", "prune", check=False)
     for branch in checkout.recorded_branches:
-        sh("git", "-C", clone, "branch", "-D", branch, check=False)
+        git(clone, "branch", "-D", branch, check=False)
 
 
 # Lists every untracked file, whatever status.showUntrackedFiles is set to.
@@ -277,33 +277,35 @@ def find_work(checkout: Checkout) -> Work:
     Every git command must succeed: a failure, such as a corrupt index, says
     nothing about the work inside, so it raises rather than reading as empty.
     """
-    git = ("git", "-C", checkout.clone)
+    directory = checkout.clone
     branches = set(checkout.recorded_branches)
     revisions = []
     for wt in run_worktrees(checkout):
-        wt_git = ("git", "-C", wt)
-        if sh(*wt_git, *STATUS):
+        if git(wt, *STATUS):
             return "local"
         # The agent may have committed on a detached HEAD, or on a branch it
         # switched to before an interruption could record it as final_branch.
-        if current := sh(*wt_git, "branch", "--show-current"):
+        if current := git(wt, "branch", "--show-current"):
             branches.add(current)
         if wt == checkout.worktree:
-            git = wt_git
+            directory = wt
             revisions.append("HEAD")
-        elif sh(*wt_git, "log", "--oneline", "HEAD", "--not", "--remotes"):
+        elif git(wt, "log", "--oneline", "HEAD", "--not", "--remotes"):
             return "local"
     names = sorted(branches)
     # Stashes are shared by all of a clone's worktrees; keep only the run's.
-    if stashed_on([*names, "(no branch)"], sh(*git, "stash", "list", "--format=%gs")):
+    if stashed_on(
+        [*names, "(no branch)"],
+        git(directory, "stash", "list", "--format=%gs"),
+    ):
         return "local"
     heads = ("for-each-ref", "--format=%(refname)", *(f"refs/heads/{b}" for b in names))
-    revisions += sh(*git, *heads).split()
+    revisions += git(directory, *heads).split()
     unpushed = ("log", "--oneline", *revisions, "--not", "--remotes")
     # Without revisions, git log would fall back to the clone's own HEAD.
-    if revisions and sh(*git, *unpushed):
+    if revisions and git(directory, *unpushed):
         return "local"
-    if sh(*git, "for-each-ref", *(f"refs/remotes/origin/{b}" for b in names)):
+    if git(directory, "for-each-ref", *(f"refs/remotes/origin/{b}" for b in names)):
         return PUSHED
     return None
 
@@ -414,14 +416,13 @@ def sort_recovery(state: State) -> None:
 
 def find_clone_work(clone: Path) -> str:
     """What local work a clone holds, if any; git failures raise."""
-    git = ("git", "-C", clone)
-    if sh(*git, *STATUS):
+    if git(clone, *STATUS):
         return "has uncommitted changes"
-    if sh(*git, "stash", "list"):
+    if git(clone, "stash", "list"):
         return "has stashed changes"
-    if sh(*git, "worktree", "list", "--porcelain").count("worktree ") > 1:
+    if git(clone, "worktree", "list", "--porcelain").count("worktree ") > 1:
         return "has other worktrees"
-    if sh(*git, "log", "--branches", "--not", "--remotes", "--oneline"):
+    if git(clone, "log", "--branches", "--not", "--remotes", "--oneline"):
         return "has local commits that are not on the remote"
     return ""
 
