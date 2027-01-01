@@ -10,12 +10,12 @@ from typing import TYPE_CHECKING, Final, Literal
 from llm_dependabot.github import FINISHED_PR_STATES, branch_prs, pr_state
 from llm_dependabot.paths import ROOT, WORKTREE_ROOT
 from llm_dependabot.shell import log, sh
-from llm_dependabot.state import Checkout, Pending, save_state
+from llm_dependabot.state import Checkout, save_state
 
 if TYPE_CHECKING:
     from llm_dependabot.config import Config, Prompt
     from llm_dependabot.github import Repo
-    from llm_dependabot.state import State
+    from llm_dependabot.state import Pending, State
 
 
 # Local work must stay; pushed work may be on GitHub as a pull request.
@@ -137,11 +137,7 @@ def run_worktrees(checkout: Checkout) -> list[Path]:
         for line in output.splitlines()
         if line.startswith("worktree ")
     ]
-    owned = [
-        wt
-        for wt in found
-        if (resolved := wt.resolve()) == root or root in resolved.parents
-    ]
+    owned = [wt for wt in found if wt.resolve().is_relative_to(root)]
     return owned or [checkout.worktree]
 
 
@@ -176,9 +172,7 @@ def discovery_incomplete(checkout: Checkout) -> bool:
 
 def sync_branches(checkout: Checkout) -> None:
     """Record extra local branches created in `checkout.worktree` during this run."""
-    known = {checkout.branch}
-    if checkout.final_branch is not None:
-        known.add(checkout.final_branch)
+    known = {checkout.branch, checkout.final_branch}
     checkout.extra_branches = sorted(
         (worktree_branches(checkout) | set(checkout.extra_branches)) - known,
     )
@@ -382,14 +376,9 @@ def recovered_prs(checkout: Checkout) -> list[Pending]:
     except subprocess.CalledProcessError as exc:
         log(f"{checkout.worktree}: cannot look up its pull requests: {exc.stderr}")
         return []
-    if not prs:
-        return []
     for pr in prs:
         log(f"{checkout.worktree}: found {pr.url}; tracking it like any other")
-    return [
-        Pending(**checkout.model_dump(), pr_number=pr.number, pr_url=pr.url)
-        for pr in prs
-    ]
+    return checkout.pending(prs)
 
 
 def sort_recovery(state: State) -> None:

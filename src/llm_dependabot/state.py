@@ -12,7 +12,7 @@ from llm_dependabot.shell import local_today
 
 if TYPE_CHECKING:
     from llm_dependabot.config import Cadence, Prompt
-    from llm_dependabot.github import Repo
+    from llm_dependabot.github import PullRequest, Repo
 
 
 class Checkout(Strict):
@@ -35,6 +35,13 @@ class Checkout(Strict):
         if self.final_branch is not None:
             branches.add(self.final_branch)
         return sorted(branches)
+
+    def pending(self, prs: list[PullRequest]) -> list[Pending]:
+        """An entry tracking this checkout for each of its pull requests."""
+        return [
+            Pending(**self.model_dump(), pr_number=pr.number, pr_url=pr.url)
+            for pr in prs
+        ]
 
 
 class Pending(Checkout):
