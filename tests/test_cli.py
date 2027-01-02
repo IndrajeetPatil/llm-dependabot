@@ -97,6 +97,17 @@ def test_an_unknown_repo_fails() -> None:
     assert "unknown repo 'missing'; choose from ['app', 'lib']" in result.output
 
 
+@pytest.mark.usefixtures("discovered")
+def test_duplicate_repo_flags_run_once() -> None:
+    """Repeating --repo validates the name and schedules the repository once."""
+    result = runner.invoke(
+        app,
+        ["run", "python", "--repo", "app", "--repo", "app", "--dry-run"],
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.strip().endswith("group python: app update-deps")
+
+
 @pytest.mark.parametrize(
     "args",
     [

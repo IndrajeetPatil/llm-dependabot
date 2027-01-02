@@ -17,16 +17,16 @@ Run `make install` after editing either file.
 
 | Key | Meaning |
 | --- | --- |
-| `owner` | GitHub account whose repositories are considered |
+| `owner` | GitHub account whose repositories are considered (1–39 alphanumeric or hyphen characters, starting and ending with an alphanumeric character) |
 | `bundle_id_prefix` | A reverse-DNS prefix you own, such as `com.example`; with `.llm-dependabot` appended, it identifies the app and prefixes the launchd agents' labels. Changing it rebuilds the app, which needs Full Disk Access granted again; `make install` replaces the agents installed under the old prefix |
-| `prompts` | The prompts repositories can opt into, and how often each runs (see below) |
+| `prompts` | Non-empty list of prompts repositories can opt into, and how often each runs (see below) |
 | `clone_root` | Where existing clones are found and missing ones are cloned |
 | `agent` | The coding agent and how to call it (see below) |
 | `agent_timeout_hours` | Upper bound for one repository's agent run |
 | `cleanup_interval_hours` | How often finished pull requests are cleaned up |
 | `skip_weekends` | Whether scheduled jobs do nothing on Saturdays and Sundays (default `true`) |
-| `label` | The label (`name`, six-digit hex `color`, and `description`) added to every pull request a run opens, within a few minutes of the agent opening it, and created in each repository as needed; omit it to leave pull requests unlabelled |
-| `groups` | The schedule (see below) |
+| `label` | The label (non-empty `name`, six-digit hex `color`, and `description`) added to every pull request a run opens, within a few minutes of the agent opening it, and created in each repository as needed; omit it to leave pull requests unlabelled |
+| `groups` | Non-empty schedule of repository groups (see below) |
 
 ## The coding agent
 
@@ -49,9 +49,9 @@ agent:
 
 | Key | Meaning |
 | --- | --- |
-| `name` | Shown by `make setup` |
-| `command` | The command line, one argument per item. An argument that is exactly `"{prompt}"` becomes the prompt's text; without one, the prompt goes to standard input. `{timeout_hours}` becomes `agent_timeout_hours`. |
-| `check` | Optional: a command that succeeds once the agent is installed and signed in. `make setup` waits for it. |
+| `name` | Non-empty agent name shown by `make setup` |
+| `command` | Non-empty command line, one non-empty argument per item. An argument that is exactly `"{prompt}"` becomes the prompt's text; without one, the prompt goes to standard input. `{timeout_hours}` becomes `agent_timeout_hours`. |
+| `check` | Optional: non-empty list of non-empty arguments for a command that succeeds once the agent is installed and signed in. `make setup` waits for it. |
 
 > [!WARNING]
 > Nobody is there to approve the agent's actions, so it must be able to edit
@@ -119,7 +119,7 @@ prompts:
 | Key | Meaning |
 | --- | --- |
 | `name` | Identifies the prompt in `cadence` overrides, branch names, logs, and `make run PROMPT=…`; letters, digits, `.`, `_`, and `-` only |
-| `path` | Path of the prompt inside each repository |
+| `path` | Non-empty path of the prompt inside each repository |
 | `cadence` | `weekly` (the default) or `monthly`; a group can override it |
 
 - **Weekly** prompts run at every scheduled run of the repository's group.
@@ -133,7 +133,8 @@ prompts:
 
 ## Groups and the schedule
 
-Each group runs at a local wall-clock time on one weekday, and may override a
+Each group has a non-empty `name`, at least one non-empty entry in
+`languages`, and a local wall-clock time on one weekday, and may override a
 prompt's cadence:
 
 ```yaml
@@ -181,7 +182,8 @@ guidance on committing prompts and onboarding projects.
 ## `private.yaml`
 
 `make setup` writes it for you. To edit it by hand, copy
-[`private.example.yaml`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/private.example.yaml):
+[`private.example.yaml`](https://github.com/IndrajeetPatil/llm-dependabot/blob/main/private.example.yaml)
+and list non-empty repository names under `repos`:
 
 ```yaml
 repos:

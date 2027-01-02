@@ -6,6 +6,22 @@ All notable changes to llm-dependabot are recorded here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Tighten configuration, state, and `gh` response validation: require
+  non-empty `groups`, `languages`, prompt paths, label names, agent names and
+  arguments, optional `check` commands, and `private.yaml` entries, validate
+  `owner` and `gh api user` logins as GitHub usernames, forbid extra keys on
+  `gh` JSON models, freeze configuration and GitHub models, and reject unknown
+  `--repo` names in `run` while deduplicating repeated flags.
+
+### Fixed
+
+- Report corrupt `state.json`, YAML syntax or non-JSON type errors, and
+  invalid `GIT_CONFIG_COUNT` values cleanly without echoing raw input values
+  or Pydantic documentation URLs, and pass `encoding="utf-8"` to text file
+  reads and writes.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
