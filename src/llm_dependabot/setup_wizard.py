@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING
 
 import typer
 import yaml
+from pydantic import TypeAdapter, ValidationError
 
+from llm_dependabot.config import GitHubLogin
 from llm_dependabot.discovery import prompts_in
 from llm_dependabot.github import owned_repos
 from llm_dependabot.install import install_agents
@@ -19,6 +21,8 @@ from llm_dependabot.shell import fail, interactive, sh, succeeds
 
 if TYPE_CHECKING:
     from llm_dependabot.config import Config
+
+_GITHUB_LOGIN = TypeAdapter(GitHubLogin)
 
 
 def step(title: str) -> None:
@@ -72,28 +76,34 @@ def ensure_signed_in(config: Config) -> None:
     typer.echo("signed in")
 
 
-def check_owner(config: Config) -> None:
+def check_owner(config: Config) -> Config:
     """Offer to set owner in config.yaml to the signed-in GitHub account."""
     step("Repository owner")
-    login = sh("gh", "api", "user", "--jq", ".login")
+    raw_login = sh("gh", "api", "user", "--jq", ".login")
+    try:
+        login = _GITHUB_LOGIN.validate_python(raw_login)
+    except ValidationError:
+        fail(f"invalid GitHub login returned by gh: {raw_login!r}")
     if login.lower() == config.owner.lower():
         typer.echo(f"{CONFIG_FILE.name} owner {config.owner!r} matches your account")
-        return
+        return config
     typer.echo(
         f"{CONFIG_FILE.name} names {config.owner!r}, but gh is signed in as {login!r}.",
     )
     if typer.confirm(f"Set owner to {login!r} in {CONFIG_FILE.name}?", default=True):
-        text = CONFIG_FILE.read_text()
+        text = CONFIG_FILE.read_text(encoding="utf-8")
         CONFIG_FILE.write_text(
             re.sub(
                 r"^owner: .*$",
-                f"owner: {login}",
+                lambda _match: f"owner: {login}",
                 text,
                 count=1,
                 flags=re.MULTILINE,
             ),
+            encoding="utf-8",
         )
-        config.owner = login
+        return config.model_copy(update={"owner": login})
+    return config
 
 
 def ensure_clone_root(config: Config) -> None:
@@ -107,7 +117,7 @@ def ensure_clone_root(config: Config) -> None:
     typer.echo(str(root))
 
 
-def choose_private_repos(config: Config) -> None:
+def choose_private_repos(config: Config) -> Config:
     """Ask which private repositories with prompts to include."""
     step("Private repositories")
     if PRIVATE_FILE.exists():
@@ -116,7 +126,7 @@ def choose_private_repos(config: Config) -> None:
             f" {len(config.private_repos)} repositories",
         )
         if not typer.confirm(f"Choose them again (rewrites {PRIVATE_FILE.name})?"):
-            return
+            return config
     candidates = [
         item.name
         for item in owned_repos(config, "private")
@@ -133,9 +143,10 @@ def choose_private_repos(config: Config) -> None:
     PRIVATE_FILE.write_text(
         "# Private repositories to include; git-ignored, never commit it.\n\n"
         + yaml.safe_dump(data),
+        encoding="utf-8",
     )
-    config.private_repos = frozenset(chosen)
     typer.echo(f"wrote {PRIVATE_FILE.name} with {len(chosen)} repositories")
+    return config.model_copy(update={"private_repos": frozenset(chosen)})
 
 
 def install_git_hooks() -> None:
@@ -159,8 +170,8 @@ def run_setup(config: Config) -> None:
     """Check prerequisites and sign-ins, then install everything in turn."""
     ensure_brew_bundle()
     ensure_signed_in(config)
-    check_owner(config)
+    config = check_owner(config)
     ensure_clone_root(config)
-    choose_private_repos(config)
+    config = choose_private_repos(config)
     install_git_hooks()
     ensure_full_disk_access(config)

@@ -457,6 +457,7 @@ def test_process_repo(
     repo = Repo(owner="octo", name="project", default_branch="main", prompts=("p",))
     prompt = Prompt(name="p", path="prompt.md")
     state = State()
+    updated = config.model_copy(update={"label": case.pr_label})
 
     def record_label(
         to: Repo,
@@ -471,21 +472,20 @@ def test_process_repo(
 
     def prepare_checkout(*args: object) -> Checkout:
         """The checkout, prepared for this run."""
-        assert args == (repo, prompt, config, state, tmp_path / "project-p.log")
+        assert args == (repo, prompt, updated, state, tmp_path / "project-p.log")
         return checkout
 
     def agent_pass(*args: object) -> tuple[int, list[PullRequest], set[int]]:
         """The scripted outcome of the agent's run."""
-        assert args == (checkout, repo, prompt, config, "project p")
+        assert args == (checkout, repo, prompt, updated, "project p")
         return 0, case.prs, case.labelled_early
 
     monkeypatch.setattr(runner, "prepare_checkout", prepare_checkout)
     monkeypatch.setattr(runner, "agent_pass", agent_pass)
     monkeypatch.setattr(runner, "remove_checkout", removed.append)
     monkeypatch.setattr(runner, "label_pr", record_label)
-    config.label = case.pr_label
 
-    assert process_repo(repo, prompt, config, state, tmp_path) == case.summary
+    assert process_repo(repo, prompt, updated, state, tmp_path) == case.summary
     assert labels == case.labelled_after
     assert logged(capsys) == (
         [f"project p: open pull request {pr.url}" for pr in case.prs]
@@ -728,15 +728,34 @@ def test_agent_pass_runs_the_committed_prompt(
     )
     watched = spy(runner, "labelling_early")
     stopped = spy(runner, "stop_leftovers")
-    config.label = LABEL
-    config.agent = Agent(
-        name="echo",
-        command=[sys.executable, "-c", "import sys; print(sys.argv[1])", "{prompt}"],
+    read_text = spy(Path, "read_text")
+    updated = config.model_copy(
+        update={
+            "label": LABEL,
+            "agent": Agent(
+                name="echo",
+                command=[
+                    sys.executable,
+                    "-c",
+                    "import sys; print(sys.argv[1])",
+                    "{prompt}",
+                ],
+            ),
+        },
     )
     repo = Repo(owner="octo", name="project", default_branch="main")
     prompt = Prompt(name="p", path="prompt.md")
-    code, prs, labelled = runner.agent_pass(checkout, repo, prompt, config, "project p")
+    code, prs, labelled = runner.agent_pass(
+        checkout,
+        repo,
+        prompt,
+        updated,
+        "project p",
+    )
     assert (code, prs, labelled) == (0, [pull_request(5)], set())
+    assert read_text.calls == [
+        ((tmp_path / "prompt.md",), {"encoding": "utf-8"}),
+    ]
     assert checkout.log.read_text() == "Update everything.\n"
     assert checkout.final_branch == "agent/branch"
     assert checkout.extra_branches == ["agent/extra"]
@@ -1013,8 +1032,8 @@ def test_only_successful_agents_complete_the_monthly_cadence(
 ) -> None:
     """Failures stay due; PRs remain tracked, and failures without PRs are retained."""
     commands.install("caffeinate")
-    config.label = None
-    checkout = checkout_in(config.clone_root)
+    updated = config.model_copy(update={"label": None})
+    checkout = checkout_in(updated.clone_root)
     prs = [pull_request(4)] if has_pr else []
     removed: list[Checkout] = []
     monkeypatch.setattr(runner, "prepare_checkout", lambda *_args: checkout)
@@ -1030,7 +1049,7 @@ def test_only_successful_agents_complete_the_monthly_cadence(
     repo = Repo(owner="octo", name="project", default_branch="main")
     prompt = config.prompt("simplify-codebase")
 
-    [summary] = run_plan(config, "python", [(repo, prompt)])
+    [summary] = run_plan(updated, "python", [(repo, prompt)])
 
     saved = load_state()
     assert saved.is_due(prompt, repo, "monthly") is (exit_code != 0)
@@ -1153,14 +1172,14 @@ def test_process_repo_retains_checkout_when_discovery_is_incomplete(
     root = config.clone_root
     checkout = checkout_in(root)
     removed: list[Checkout] = []
-    config.label = None
+    updated = config.model_copy(update={"label": None})
     monkeypatch.setattr(runner, "prepare_checkout", lambda *_args: checkout)
     monkeypatch.setattr(runner, "agent_pass", lambda *_args: (0, prs, set()))
     monkeypatch.setattr(runner, "discovery_incomplete", lambda _c: True)
     monkeypatch.setattr(runner, "remove_checkout", removed.append)
     repo = Repo(owner="octo", name="project", default_branch="main", prompts=("p",))
     assert (
-        process_repo(repo, Prompt(name="p", path="p.md"), config, State(), root)
+        process_repo(repo, Prompt(name="p", path="p.md"), updated, State(), root)
         == summary
     )
     assert removed == []
@@ -1171,3 +1190,26 @@ def test_process_repo_retains_checkout_when_discovery_is_incomplete(
         f"project p: worktree reflog is empty; retaining {root}"
         in capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize(
+    "bad_count",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("abc", id="non-numeric"),
+        pytest.param("-1", id="negative"),
+        pytest.param("1.5", id="float"),
+        pytest.param("true", id="boolean"),
+    ],
+)
+def test_agent_env_rejects_invalid_git_config_count(
+    monkeypatch: pytest.MonkeyPatch,
+    bad_count: str,
+) -> None:
+    """Invalid GIT_CONFIG_COUNT values fail clearly instead of corrupting env."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", bad_count)
+    with pytest.raises(
+        ValueError,
+        match=rf"^invalid GIT_CONFIG_COUNT: {bad_count!r}$",
+    ):
+        runner.agent_env()

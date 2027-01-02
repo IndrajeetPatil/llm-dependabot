@@ -28,8 +28,8 @@ def test_group_for_falls_back_to_the_catch_all(
 
 def test_group_for_without_a_catch_all(config: Config) -> None:
     """Without a catch-all, an unknown language has no group."""
-    config.groups.pop()
-    assert group_for("Rust", config) is None
+    without_catch_all = config.model_copy(update={"groups": config.groups[:-1]})
+    assert group_for("Rust", without_catch_all) is None
 
 
 def listing(*items: tuple[str, str, str | None]) -> list[GitHubRepo]:
@@ -71,7 +71,7 @@ def github(monkeypatch: pytest.MonkeyPatch, config: Config) -> dict[str, set[str
 
     def owned_repos(listed_for: Config) -> list[GitHubRepo]:
         """The listing, for the configured owner."""
-        assert listed_for is config
+        assert listed_for.model_copy(update={"private_repos": frozenset()}) == config
         return repos
 
     monkeypatch.setattr(discovery, "owned_repos", owned_repos)
@@ -93,8 +93,10 @@ def test_discover_groups_repositories_that_carry_prompts(
 
     A repository without a language joins the catch-all group.
     """
-    config.private_repos = frozenset({"secret", "gone", "app"})
-    grouped = discover(config)
+    updated = config.model_copy(
+        update={"private_repos": frozenset({"secret", "gone", "app"})},
+    )
+    grouped = discover(updated)
     assert {name: [r.name for r in repos] for name, repos in grouped.items()} == {
         "python": ["app", "lib", "secret"],
         "rest": ["tool", "notes"],

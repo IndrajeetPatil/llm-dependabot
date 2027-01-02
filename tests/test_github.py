@@ -5,11 +5,15 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from pydantic import ValidationError
 
 from llm_dependabot import github
 from llm_dependabot.config import PullRequestLabel
 from llm_dependabot.github import (
     GitHubRepo,
+    Named,
+    PullRequest,
+    Repo,
     add_label,
     branch_prs,
     gh_json,
@@ -22,7 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from llm_dependabot.config import Config
-    from llm_dependabot.github import Repo
     from tests.conftest import FakeCommands
 
 STARTED: dt.datetime = dt.datetime(2026, 11, 26, 9, tzinfo=dt.UTC)
@@ -214,3 +217,71 @@ def test_add_label_creates_the_label_then_applies_it(
             "labels[]=bot",
         ],
     ]
+
+
+def test_github_models_forbid_extra_keys_and_are_frozen() -> None:
+    """GitHub models reject unknown fields and cannot be mutated."""
+    raw = listing_entry("app")
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        GitHubRepo.model_validate({**raw, "unknownField": True})
+    repo = GitHubRepo.model_validate(raw)
+    with pytest.raises(ValidationError, match="frozen"):
+        repo.name = "other"  # ty: ignore[invalid-assignment] (testing runtime immutability)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        pytest.param({"number": 0}, "greater than 0", id="zero pr number"),
+        pytest.param({"number": -1}, "greater than 0", id="negative pr number"),
+        pytest.param({"url": "not-a-url"}, "valid URL", id="invalid pr url"),
+        pytest.param(
+            {"url": "ftp://example.com/1"},
+            "URL scheme",
+            id="non-http pr url",
+        ),
+        pytest.param({"state": "DRAFT"}, "OPEN", id="invalid pr state"),
+    ],
+)
+def test_pull_request_rejects_invalid_fields(
+    overrides: dict[str, Any],
+    match: str,
+) -> None:
+    """PullRequest validates number, URL, and state."""
+    payload = {**pull_request(1, STARTED), **overrides}
+    with pytest.raises(ValidationError, match=match):
+        PullRequest.model_validate_json(json.dumps(payload))
+
+
+def test_pull_request_accepts_number_one() -> None:
+    """Pull request number 1 is the smallest valid positive integer."""
+    pr = PullRequest.model_validate_json(json.dumps(pull_request(1, STARTED)))
+    assert pr.number == 1
+
+
+@pytest.mark.parametrize(
+    ("owner", "name", "default_branch"),
+    [
+        pytest.param("", "app", "main", id="empty repo owner"),
+        pytest.param("   ", "app", "main", id="whitespace repo owner"),
+        pytest.param("octo", "", "main", id="empty repo name"),
+        pytest.param("octo", "app", "", id="empty default branch"),
+    ],
+)
+def test_repo_rejects_blank_fields(
+    owner: str,
+    name: str,
+    default_branch: str,
+) -> None:
+    """Repo rejects empty or whitespace-only identifiers."""
+    with pytest.raises(ValidationError, match="at least 1"):
+        Repo(owner=owner, name=name, default_branch=default_branch)
+
+
+def test_named_and_github_repo_reject_blank_names() -> None:
+    """Named and GitHubRepo reject empty or whitespace-only names."""
+    for bad in ("", "   "):
+        with pytest.raises(ValidationError, match="at least 1"):
+            Named(name=bad)
+        with pytest.raises(ValidationError, match="at least 1"):
+            GitHubRepo.model_validate(listing_entry(bad))

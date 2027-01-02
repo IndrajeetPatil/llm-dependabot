@@ -3,7 +3,7 @@
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Annotated, Final, Literal, cast, get_args
+from typing import Annotated, Final, Literal, Protocol, cast, get_args
 
 import yaml
 from pydantic import (
@@ -11,6 +11,7 @@ from pydantic import (
     BaseModel,
     Field,
     PositiveFloat,
+    StringConstraints,
     ValidationError,
     model_validator,
 )
@@ -40,6 +41,16 @@ PROMPT = "{prompt}"
 TIMEOUT_HOURS = "{timeout_hours}"
 
 
+type NonEmptyStr = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1),
+]
+type GitHubLogin = Annotated[
+    str,
+    Field(pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"),
+]
+
+
 class Strict(BaseModel, strict=True, extra="forbid"):
     """A model that rejects unknown keys and never coerces between types."""
 
@@ -48,15 +59,15 @@ class Prompt(Strict, frozen=True):
     """A prompt that repositories opt into by committing it at `path`."""
 
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-    path: str
+    path: NonEmptyStr
     cadence: Cadence = WEEKLY
 
 
 class Group(Strict, frozen=True):
     """Repositories of some primary languages, run weekly at one time."""
 
-    name: str
-    languages: list[str]
+    name: NonEmptyStr
+    languages: list[NonEmptyStr] = Field(min_length=1)
     weekday: Weekday
     time: dt.time
     # Per-prompt cadence overrides for this group, by prompt name.
@@ -70,9 +81,9 @@ class Group(Strict, frozen=True):
 class Agent(Strict, frozen=True):
     """The coding agent that runs each prompt, and how to call it."""
 
-    name: str
-    command: list[str] = Field(min_length=1)
-    check: list[str] | None = None
+    name: NonEmptyStr
+    command: list[NonEmptyStr] = Field(min_length=1)
+    check: list[NonEmptyStr] | None = Field(default=None, min_length=1)
 
     def argv(self, prompt: str, timeout_hours: float) -> tuple[list[str], bool]:
         """Return the command line, and whether the prompt goes to stdin.
@@ -92,12 +103,20 @@ class Agent(Strict, frozen=True):
 class PullRequestLabel(Strict, frozen=True):
     """The label added to every pull request a run opens."""
 
-    name: str
+    name: NonEmptyStr
     color: str = Field(pattern=r"^[0-9a-fA-F]{6}$")
     description: str = ""
 
 
-def find_named[T: (Group, Prompt)](kind: str, items: list[T], name: str) -> T:
+class NamedItem(Protocol):
+    """An item identified by a name."""
+
+    @property
+    def name(self) -> str:
+        """The item's name."""
+
+
+def find_named[T: NamedItem](kind: str, items: list[T], name: str) -> T:
     """The item with this name, or fail listing the configured ones."""
     by_name = {item.name: item for item in items}
     if name not in by_name:
@@ -105,10 +124,10 @@ def find_named[T: (Group, Prompt)](kind: str, items: list[T], name: str) -> T:
     return by_name[name]
 
 
-class Config(Strict):
+class Config(Strict, frozen=True):
     """The validated contents of config.yaml, plus the private repositories."""
 
-    owner: str
+    owner: GitHubLogin
     # A reverse-DNS prefix you own, such as com.example; see bundle_id.
     bundle_id_prefix: str = Field(pattern=r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$")
     prompts: list[Prompt] = Field(min_length=1)
@@ -118,7 +137,7 @@ class Config(Strict):
     cleanup_interval_hours: PositiveFloat
     skip_weekends: bool = True
     label: PullRequestLabel | None = None
-    groups: list[Group]
+    groups: list[Group] = Field(min_length=1)
     # Filled in from private.yaml, never from config.yaml.
     private_repos: frozenset[str] = frozenset()
 
@@ -165,10 +184,20 @@ class Config(Strict):
         return find_named("group", self.groups, name)
 
 
-class PrivateRepos(Strict):
+class PrivateRepos(Strict, frozen=True):
     """The contents of private.yaml: names of private repositories to include."""
 
-    repos: list[str] = []
+    repos: list[NonEmptyStr] = []
+
+
+def format_validation_error(exc: ValidationError) -> str:
+    """Format validation errors without raw input values, context, or doc URLs."""
+    errors = exc.errors(
+        include_url=False,
+        include_input=False,
+        include_context=False,
+    )
+    return f"validation error: {json.dumps(errors)}"
 
 
 def yaml_to_json(path: Path) -> str:
@@ -185,13 +214,16 @@ def load_config() -> Config:
     """Read config.yaml plus the private repository list from private.yaml."""
     try:
         config = Config.model_validate_json(yaml_to_json(CONFIG_FILE))
-        repos = []
+        repos: list[NonEmptyStr] = []
         if PRIVATE_FILE.exists():
-            repos = PrivateRepos.model_validate_json(yaml_to_json(PRIVATE_FILE)).repos
+            repos = PrivateRepos.model_validate_json(
+                yaml_to_json(PRIVATE_FILE),
+            ).repos
     except ValidationError as exc:
+        fail(f"invalid configuration: {format_validation_error(exc)}")
+    except (yaml.YAMLError, TypeError) as exc:
         fail(f"invalid configuration: {exc}")
-    config.private_repos = frozenset(repos)
-    return config
+    return config.model_copy(update={"private_repos": frozenset(repos)})
 
 
 def is_weekend(config: Config) -> bool:

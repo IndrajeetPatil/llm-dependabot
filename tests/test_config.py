@@ -11,7 +11,7 @@ import yaml
 from pydantic import ValidationError
 
 from llm_dependabot import config as config_module
-from llm_dependabot.config import Agent, Config, is_weekend, load_config
+from llm_dependabot.config import Agent, Config, PrivateRepos, is_weekend, load_config
 from llm_dependabot.paths import ROOT
 
 if TYPE_CHECKING:
@@ -93,6 +93,77 @@ def test_values_are_parsed(config: Config) -> None:
             "skip_weekends",
             id="weekend group",
         ),
+        pytest.param(("owner",), "", "pattern", id="empty owner"),
+        pytest.param(("owner",), "-octo", "pattern", id="leading-hyphen owner"),
+        pytest.param(("owner",), "octo-", "pattern", id="trailing-hyphen owner"),
+        pytest.param(("owner",), "bad owner", "pattern", id="space in owner"),
+        pytest.param(("prompts", 0, "path"), "", "at least 1", id="empty prompt path"),
+        pytest.param(
+            ("prompts", 0, "path"),
+            "   ",
+            "at least 1",
+            id="whitespace prompt path",
+        ),
+        pytest.param(("groups",), [], "at least 1", id="no groups"),
+        pytest.param(("groups", 0, "name"), "", "at least 1", id="empty group name"),
+        pytest.param(
+            ("groups", 0, "name"),
+            "   ",
+            "at least 1",
+            id="whitespace group name",
+        ),
+        pytest.param(
+            ("groups", 0, "languages"),
+            [],
+            "at least 1",
+            id="empty group languages",
+        ),
+        pytest.param(
+            ("groups", 0, "languages"),
+            [""],
+            "at least 1",
+            id="empty language item",
+        ),
+        pytest.param(
+            ("groups", 0, "languages"),
+            ["   "],
+            "at least 1",
+            id="whitespace language item",
+        ),
+        pytest.param(("agent", "name"), "", "at least 1", id="empty agent name"),
+        pytest.param(
+            ("agent", "name"),
+            "   ",
+            "at least 1",
+            id="whitespace agent name",
+        ),
+        pytest.param(
+            ("agent", "command"),
+            [""],
+            "at least 1",
+            id="empty command item",
+        ),
+        pytest.param(
+            ("agent", "command"),
+            ["   "],
+            "at least 1",
+            id="whitespace command item",
+        ),
+        pytest.param(("agent", "check"), [], "at least 1", id="empty check"),
+        pytest.param(("agent", "check"), [""], "at least 1", id="empty check item"),
+        pytest.param(
+            ("agent", "check"),
+            ["   "],
+            "at least 1",
+            id="whitespace check item",
+        ),
+        pytest.param(("label", "name"), "", "at least 1", id="empty label name"),
+        pytest.param(
+            ("label", "name"),
+            "   ",
+            "at least 1",
+            id="whitespace label name",
+        ),
     ],
 )
 def test_invalid_configuration_is_rejected(
@@ -121,6 +192,17 @@ def test_invalid_configuration_is_rejected(
             "skip_weekends",
             False,
             id="weekend group without skip_weekends",
+        ),
+        pytest.param({("owner",): "a"}, "owner", "a", id="single-character owner"),
+        pytest.param(
+            {("agent", "check"): ["a"]},
+            "agent",
+            Agent(
+                name="Test agent",
+                command=["agent", "--hours", "{timeout_hours}h", "-p", "{prompt}"],
+                check=["a"],
+            ),
+            id="single-item single-character check",
         ),
     ],
 )
@@ -213,8 +295,7 @@ def test_is_weekend(
 ) -> None:
     """Weekends count only when skip_weekends is on."""
     monkeypatch.setattr(config_module, "local_today", lambda: today)
-    config.skip_weekends = skip
-    assert is_weekend(config) is expected
+    assert is_weekend(config.model_copy(update={"skip_weekends": skip})) is expected
 
 
 @pytest.fixture
@@ -286,3 +367,68 @@ def test_yaml_is_read_as_utf8(
     read_text = spy(Path, "read_text")
     load_config()
     assert read_text.calls == [((config_file,), {"encoding": "utf-8"})]
+
+
+def test_config_and_private_repos_are_frozen(config: Config) -> None:
+    """Config and PrivateRepos reject attribute reassignment."""
+    with pytest.raises(ValidationError, match="frozen"):
+        config.owner = "other"  # ty: ignore[invalid-assignment] (testing runtime immutability)
+    private = PrivateRepos(repos=["a"])
+    with pytest.raises(ValidationError, match="frozen"):
+        private.repos = []  # ty: ignore[invalid-assignment] (testing runtime immutability)
+
+
+@pytest.mark.parametrize(
+    "bad_repos",
+    [
+        pytest.param([""], id="empty repo"),
+        pytest.param(["   "], id="whitespace repo"),
+    ],
+)
+def test_private_repos_rejects_blank_names(bad_repos: list[str]) -> None:
+    """private.yaml rejects empty or whitespace-only repository names."""
+    with pytest.raises(ValidationError, match="at least 1"):
+        PrivateRepos.model_validate_json(json.dumps({"repos": bad_repos}))
+
+
+def test_validation_error_formatting_omits_input_context_and_url(
+    config_files: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Validation error output hides raw input values, context, and doc URLs."""
+    config_file, _ = config_files
+    config_file.write_text("owner: secret-bad owner\n", encoding="utf-8")
+    with pytest.raises(typer.Exit):
+        load_config()
+    err = capsys.readouterr().err
+    prefix = "invalid configuration: validation error: "
+    assert err.startswith(prefix)
+    details = json.loads(err.removeprefix(prefix))
+    assert isinstance(details, list)
+    assert details
+    assert all("type" in item and "loc" in item and "msg" in item for item in details)
+    assert "secret-bad owner" not in err
+    assert "errors.pydantic.dev" not in err
+    assert '"input"' not in err
+    assert '"url"' not in err
+    assert '"ctx"' not in err
+
+
+@pytest.mark.parametrize(
+    "yaml_text",
+    [
+        pytest.param("owner: [unclosed\n", id="syntax error"),
+        pytest.param("owner: 2026-01-01\n", id="non-json-serialisable date"),
+    ],
+)
+def test_load_config_reports_yaml_and_type_errors(
+    config_files: tuple[Path, Path],
+    yaml_text: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Malformed or non-JSON-serialisable YAML fails with a configuration error."""
+    config_file, _ = config_files
+    config_file.write_text(yaml_text, encoding="utf-8")
+    with pytest.raises(typer.Exit):
+        load_config()
+    assert capsys.readouterr().err.startswith("invalid configuration: ")

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
+from pydantic import HttpUrl
 
 from llm_dependabot.config import Prompt
 from llm_dependabot.dashboard import render, runs
@@ -136,7 +137,7 @@ def test_collect_runs_reads_final_pull_request_states(
                     log=home / "l",
                     started=AT.astimezone(dt.UTC),
                     pr_number=3,
-                    pr_url="https://github.com/octo/lib/pull/3",
+                    pr_url=HttpUrl("https://github.com/octo/lib/pull/3"),
                 ),
             ],
         ),
@@ -612,8 +613,11 @@ def test_render_dashboard_without_runs(
     weekend: str,
 ) -> None:
     """Without runs, the page says where it looked; weekends are noted if skipped."""
-    config.skip_weekends = skip_weekends
-    rendered = page(config, [], {})
+    rendered = page(
+        config.model_copy(update={"skip_weekends": skip_weekends}),
+        [],
+        {},
+    )
     assert f"\nweekend={weekend}\n" in rendered
     assert rendered.endswith(
         f'runs=<p class="note">No runs logged in {runs.LOG_DIR} yet.</p>',

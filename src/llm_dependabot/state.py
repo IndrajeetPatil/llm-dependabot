@@ -4,11 +4,11 @@ import datetime as dt
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import Field
+from pydantic import Field, HttpUrl, PositiveInt, ValidationError
 
-from llm_dependabot.config import WEEKLY, Strict
+from llm_dependabot.config import WEEKLY, NonEmptyStr, Strict, format_validation_error
 from llm_dependabot.paths import STATE_DIR, STATE_FILE
-from llm_dependabot.shell import local_today
+from llm_dependabot.shell import fail, local_today
 
 if TYPE_CHECKING:
     from llm_dependabot.config import Cadence, Prompt
@@ -18,10 +18,10 @@ if TYPE_CHECKING:
 class Checkout(Strict):
     """A worktree on a fresh branch, created for one agent run."""
 
-    repo: str
+    repo: NonEmptyStr
     clone: Path
     worktree: Path
-    branch: str
+    branch: NonEmptyStr
     final_branch: str | None = None
     extra_branches: list[str] = Field(default_factory=list)
     baseline_branches: list[str] = Field(default_factory=list)
@@ -47,8 +47,8 @@ class Checkout(Strict):
 class Pending(Checkout):
     """A checkout whose pull request is still open."""
 
-    pr_number: int
-    pr_url: str
+    pr_number: PositiveInt
+    pr_url: HttpUrl
 
 
 class State(Strict):
@@ -59,7 +59,7 @@ class State(Strict):
     recovery: list[Checkout] = Field(default_factory=list)
     managed_clones: list[Path] = Field(default_factory=list)
     # When each prompt last ran in each repository, keyed "prompt owner/repo".
-    last_runs: dict[str, dt.date] = Field(default_factory=dict)
+    last_runs: dict[NonEmptyStr, dt.date] = Field(default_factory=dict)
 
     def is_due(self, prompt: Prompt, repo: Repo, cadence: Cadence) -> bool:
         """Whether a scheduled run should run the prompt in the repository.
@@ -82,14 +82,19 @@ class State(Strict):
 
 def load_state() -> State:
     """The saved state, or an empty one before the first run."""
-    if STATE_FILE.exists():
-        return State.model_validate_json(STATE_FILE.read_text())
-    return State()
+    if not STATE_FILE.exists():
+        return State()
+    try:
+        return State.model_validate_json(STATE_FILE.read_text(encoding="utf-8"))
+    except ValidationError as exc:
+        fail(f"invalid state in {STATE_FILE}: {format_validation_error(exc)}")
+    except (OSError, UnicodeDecodeError) as exc:
+        fail(f"cannot read {STATE_FILE}: {exc}")
 
 
 def save_state(state: State) -> None:
     """Write the state atomically."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = STATE_FILE.with_suffix(".tmp")
-    tmp.write_text(state.model_dump_json(indent=2) + "\n")
+    tmp.write_text(state.model_dump_json(indent=2) + "\n", encoding="utf-8")
     tmp.replace(STATE_FILE)
