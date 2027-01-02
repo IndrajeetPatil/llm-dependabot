@@ -235,7 +235,7 @@ def agent_pass(
     Also returns the pull requests labelled while the agent ran.
     """
     # The prompt is passed verbatim, exactly as committed in the repository.
-    text = (checkout.worktree / prompt.path).read_text()
+    text = (checkout.worktree / prompt.path).read_text(encoding="utf-8")
     log(f"{label}: running agent in {checkout.worktree} (log: {checkout.log})")
     with labelling_early(checkout, repo, config.label, label) as labelled:
         code = run_agent(

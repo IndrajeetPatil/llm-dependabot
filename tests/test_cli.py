@@ -3,7 +3,8 @@
 import datetime as dt
 import runpy
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import HttpUrl
@@ -15,10 +16,10 @@ from llm_dependabot.state import Checkout, Pending, State, save_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from llm_dependabot.config import Config
     from llm_dependabot.github import Repo
+    from tests.conftest import Spy
 
 runner = CliRunner()
 
@@ -206,6 +207,7 @@ def test_status_lists_clones_awaiting_deletion(home: Path) -> None:
 )
 def test_dashboard_writes_the_page(
     monkeypatch: pytest.MonkeyPatch,
+    spy: Callable[[Any, str], Spy],
     args: list[str],
     *,
     opened: bool,
@@ -214,8 +216,12 @@ def test_dashboard_writes_the_page(
     launched: list[str] = []
     monkeypatch.setattr(cli, "render_dashboard", lambda _config: "<!doctype html>")
     monkeypatch.setattr(cli.typer, "launch", launched.append)
+    write_text = spy(Path, "write_text")
     result = runner.invoke(app, ["dashboard", *args])
     assert result.exit_code == 0, result.output
+    assert write_text.calls == [
+        ((cli.DASHBOARD_FILE, "<!doctype html>"), {"encoding": "utf-8"}),
+    ]
     assert cli.DASHBOARD_FILE.read_text() == "<!doctype html>"
     assert launched == ([cli.DASHBOARD_FILE.as_uri()] if opened else [])
 

@@ -1,5 +1,6 @@
 """Tests for the interactive setup steps, with answers and commands scripted."""
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
@@ -20,9 +21,11 @@ from llm_dependabot.setup_wizard import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from llm_dependabot.config import Config
     from llm_dependabot.github import Repo
-    from tests.conftest import FakeCommands
+    from tests.conftest import FakeCommands, Spy
 
 
 class Terminal:
@@ -223,6 +226,7 @@ def test_check_owner(
     commands: FakeCommands,
     terminal: Terminal,
     config: Config,
+    spy: Callable[[Any, str], Spy],
     case: OwnerCase,
 ) -> None:
     """The owner can follow the signed-in account, in config.yaml too.
@@ -234,11 +238,24 @@ def test_check_owner(
     )
     commands.on("gh", "api user", stdout=f"{case.login}\n")
     terminal.replies = case.replies
+    read_text = spy(Path, "read_text")
+    write_text = spy(Path, "write_text")
     updated = check_owner(config)
-    assert updated.owner == case.owner
-    assert setup_wizard.CONFIG_FILE.read_text() == (
+    expected_text = (
         f"# comment\nowner: {case.owner}\nother: owner: x\n---\nowner: octo\n"
     )
+    if case.replies == [True]:
+        assert read_text.calls == [
+            ((setup_wizard.CONFIG_FILE,), {"encoding": "utf-8"}),
+        ]
+        assert write_text.calls == [
+            ((setup_wizard.CONFIG_FILE, expected_text), {"encoding": "utf-8"}),
+        ]
+    else:
+        assert read_text.calls == []
+        assert write_text.calls == []
+    assert updated.owner == case.owner
+    assert setup_wizard.CONFIG_FILE.read_text() == expected_text
     assert commands.calls("gh") == [["api", "user", "--jq", ".login"]]
     if case.login == "OCTO":
         shown = [("echo", "config.yaml owner 'octo' matches your account")]
@@ -348,37 +365,54 @@ def private_listing(monkeypatch: pytest.MonkeyPatch, config: Config) -> None:
 HEADER = "# Private repositories to include; git-ignored, never commit it.\n\n"
 
 
+class PrivateReposCase(NamedTuple):
+    """Initial private.yaml text, the user's replies, and the saved list."""
+
+    existing: str | None
+    replies: list[bool]
+    chosen: list[str]
+
+
 @pytest.mark.parametrize(
-    ("existing", "replies", "chosen"),
+    "case",
     [
-        pytest.param(None, [True, False], ["alpha"], id="first choice"),
         pytest.param(
-            "repos: [old]\n",
-            [True, True, True],
-            ["alpha", "gamma"],
+            PrivateReposCase(None, [True, False], ["alpha"]),
+            id="first choice",
+        ),
+        pytest.param(
+            PrivateReposCase("repos: [old]\n", [True, True, True], ["alpha", "gamma"]),
             id="redo",
         ),
-        pytest.param("repos: [old]\n", [False], ["old"], id="keep the list"),
+        pytest.param(
+            PrivateReposCase("repos: [old]\n", [False], ["old"]),
+            id="keep the list",
+        ),
     ],
 )
 @pytest.mark.usefixtures("private_listing")
 def test_choose_private_repos(
     terminal: Terminal,
     config: Config,
-    existing: str | None,
-    replies: list[bool],
-    chosen: list[str],
+    spy: Callable[[Any, str], Spy],
+    case: PrivateReposCase,
 ) -> None:
     """Only private repositories with prompts are offered, one question each."""
-    if existing is not None:
-        setup_wizard.PRIVATE_FILE.write_text(existing)
+    if case.existing is not None:
+        setup_wizard.PRIVATE_FILE.write_text(case.existing)
         config = config.model_copy(update={"private_repos": frozenset({"old"})})
-    terminal.replies = replies
+    terminal.replies = case.replies
+    write_text = spy(Path, "write_text")
     updated = choose_private_repos(config)
     written = setup_wizard.PRIVATE_FILE.read_text()
-    if existing is None or replies[0]:
-        assert written == HEADER + yaml.safe_dump({"repos": chosen})
-    assert updated.private_repos == frozenset(chosen)
+    if case.existing is None or case.replies[0]:
+        assert written == HEADER + yaml.safe_dump({"repos": case.chosen})
+        assert write_text.calls == [
+            ((setup_wizard.PRIVATE_FILE, written), {"encoding": "utf-8"}),
+        ]
+    else:
+        assert write_text.calls == []
+    assert updated.private_repos == frozenset(case.chosen)
     redo = [
         ("echo", "private.yaml already lists 1 repositories"),
         ("confirm", "Choose them again (rewrites private.yaml)?", {}),
@@ -386,12 +420,12 @@ def test_choose_private_repos(
     offers = [
         ask("Include private repository alpha?"),
         ask("Include private repository gamma?"),
-        ("echo", f"wrote private.yaml with {len(chosen)} repositories"),
+        ("echo", f"wrote private.yaml with {len(case.chosen)} repositories"),
     ]
     expected = [step("Private repositories")]
-    if existing is not None:
+    if case.existing is not None:
         expected += redo
-    if existing is None or replies[0]:
+    if case.existing is None or case.replies[0]:
         expected += offers
     assert terminal.transcript == expected
 

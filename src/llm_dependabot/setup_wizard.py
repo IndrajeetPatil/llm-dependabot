@@ -91,7 +91,7 @@ def check_owner(config: Config) -> Config:
         f"{CONFIG_FILE.name} names {config.owner!r}, but gh is signed in as {login!r}.",
     )
     if typer.confirm(f"Set owner to {login!r} in {CONFIG_FILE.name}?", default=True):
-        text = CONFIG_FILE.read_text()
+        text = CONFIG_FILE.read_text(encoding="utf-8")
         CONFIG_FILE.write_text(
             re.sub(
                 r"^owner: .*$",
@@ -100,6 +100,7 @@ def check_owner(config: Config) -> Config:
                 count=1,
                 flags=re.MULTILINE,
             ),
+            encoding="utf-8",
         )
         return config.model_copy(update={"owner": login})
     return config
@@ -142,6 +143,7 @@ def choose_private_repos(config: Config) -> Config:
     PRIVATE_FILE.write_text(
         "# Private repositories to include; git-ignored, never commit it.\n\n"
         + yaml.safe_dump(data),
+        encoding="utf-8",
     )
     typer.echo(f"wrote {PRIVATE_FILE.name} with {len(chosen)} repositories")
     return config.model_copy(update={"private_repos": frozenset(chosen)})

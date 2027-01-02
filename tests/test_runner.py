@@ -728,6 +728,7 @@ def test_agent_pass_runs_the_committed_prompt(
     )
     watched = spy(runner, "labelling_early")
     stopped = spy(runner, "stop_leftovers")
+    read_text = spy(Path, "read_text")
     updated = config.model_copy(
         update={
             "label": LABEL,
@@ -752,6 +753,9 @@ def test_agent_pass_runs_the_committed_prompt(
         "project p",
     )
     assert (code, prs, labelled) == (0, [pull_request(5)], set())
+    assert read_text.calls == [
+        ((tmp_path / "prompt.md",), {"encoding": "utf-8"}),
+    ]
     assert checkout.log.read_text() == "Update everything.\n"
     assert checkout.final_branch == "agent/branch"
     assert checkout.extra_branches == ["agent/extra"]

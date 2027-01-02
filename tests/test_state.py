@@ -89,11 +89,14 @@ def test_a_missing_state_file_is_an_empty_state() -> None:
 def test_state_survives_a_round_trip(spy: Callable[[Any, str], Spy]) -> None:
     """Saving and loading returns the same state, atomically."""
     write_text = spy(Path, "write_text")
+    read_text = spy(Path, "read_text")
     state = State(managed_clones=[], last_runs={"update-deps octo/a": TODAY})
     save_state(state)
     assert load_state() == state
-    [((written, _), _)] = write_text.calls
+    [((written, _), write_kwargs)] = write_text.calls
     assert written == state_module.STATE_FILE.with_suffix(".tmp")
+    assert write_kwargs == {"encoding": "utf-8"}
+    assert read_text.calls == [((state_module.STATE_FILE,), {"encoding": "utf-8"})]
     assert not written.exists()
 
 

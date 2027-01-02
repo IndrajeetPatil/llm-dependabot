@@ -85,7 +85,7 @@ def load_state() -> State:
     if not STATE_FILE.exists():
         return State()
     try:
-        return State.model_validate_json(STATE_FILE.read_text())
+        return State.model_validate_json(STATE_FILE.read_text(encoding="utf-8"))
     except ValidationError as exc:
         fail(f"invalid state in {STATE_FILE}: {format_validation_error(exc)}")
     except (OSError, UnicodeDecodeError) as exc:
@@ -96,5 +96,5 @@ def save_state(state: State) -> None:
     """Write the state atomically."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = STATE_FILE.with_suffix(".tmp")
-    tmp.write_text(state.model_dump_json(indent=2) + "\n")
+    tmp.write_text(state.model_dump_json(indent=2) + "\n", encoding="utf-8")
     tmp.replace(STATE_FILE)

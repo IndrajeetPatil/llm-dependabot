@@ -162,7 +162,7 @@ def dashboard(
     ] = True,
 ) -> None:
     """Build an HTML dashboard of past runs and their pull requests from the logs."""
-    DASHBOARD_FILE.write_text(render_dashboard(load_config()))
+    DASHBOARD_FILE.write_text(render_dashboard(load_config()), encoding="utf-8")
     typer.echo(f"wrote {DASHBOARD_FILE}")
     if open_browser:
         typer.launch(DASHBOARD_FILE.as_uri())
