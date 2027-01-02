@@ -1,6 +1,7 @@
 """Tests for due-state tracking and the state file."""
 
 import datetime as dt
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -196,7 +197,12 @@ def test_load_state_reports_corrupt_json(
     with pytest.raises(typer.Exit):
         load_state()
     err = capsys.readouterr().err
-    assert f"invalid state in {state_module.STATE_FILE}: validation error: " in err
+    prefix = f"invalid state in {state_module.STATE_FILE}: validation error: "
+    assert err.startswith(prefix)
+    details = json.loads(err.removeprefix(prefix))
+    assert isinstance(details, list)
+    assert details
+    assert all("type" in item and "loc" in item and "msg" in item for item in details)
     assert "secret-bad-input" not in err
     assert '"input"' not in err
     assert '"url"' not in err

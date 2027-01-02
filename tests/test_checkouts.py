@@ -2021,7 +2021,9 @@ def test_disabled_reflog_with_unrecorded_branches_keeps_recovery_checkout(
     git("-C", checkout.worktree, "switch", "--quiet", "-c", "fix/hidden")
     git("-C", checkout.worktree, "switch", "--quiet", "-c", "fix/final")
     sh = spy(checkouts, "sh")
+    exists = spy(Path, "exists")
     assert checkouts.discovery_incomplete(checkout)
+    assert ((checkout.worktree / ".git",), {}) in exists.calls
     assert sh.calls[-1] == (
         ("git", "-C", checkout.worktree, "reflog", "--format=%gs"),
         {"check": False},

@@ -401,7 +401,12 @@ def test_validation_error_formatting_omits_input_context_and_url(
     with pytest.raises(typer.Exit):
         load_config()
     err = capsys.readouterr().err
-    assert err.startswith("invalid configuration: validation error: ")
+    prefix = "invalid configuration: validation error: "
+    assert err.startswith(prefix)
+    details = json.loads(err.removeprefix(prefix))
+    assert isinstance(details, list)
+    assert details
+    assert all("type" in item and "loc" in item and "msg" in item for item in details)
     assert "secret-bad owner" not in err
     assert "errors.pydantic.dev" not in err
     assert '"input"' not in err
