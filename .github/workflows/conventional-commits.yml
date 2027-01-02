@@ -69,10 +69,10 @@ jobs:
           echo "Checking pull request title"
           printf '%s\n' "$PR_TITLE" > "$message"
           prek run conventional-pre-commit --stage commit-msg --commit-msg-filename "$message" || status=1
-          prek run deny-agent-attribution --stage manual --files "$message" || status=1
+          prek run deny-agent-attribution --stage commit-msg --commit-msg-filename "$message" || status=1
 
           echo "Checking pull request body"
           printf '%s\n' "$PR_BODY" > "$body"
           prek run check-commit-trailers --stage commit-msg --commit-msg-filename "$body" || status=1
-          prek run deny-agent-attribution --stage manual --files "$body" || status=1
+          prek run deny-agent-attribution --stage commit-msg --commit-msg-filename "$body" || status=1
           exit "$status"
